@@ -8,7 +8,24 @@ import (
 
 // writeChunk is the payload size a client masks and writes at a time, so
 // masking a large payload needs no copy of it.
-const writeChunk = 4096
+//
+// It is twice the write buffer, so that the chunks of a payload larger
+// than the buffer bypass it: bufio.Writer writes a chunk larger than its
+// free space straight to the network when it holds nothing, instead of
+// copying it and writing at most writeBufferSize at a time. A 64 KiB
+// message then takes two network writes, not five, and one copy less.
+// Interleaved over loopback TCP on an Intel laptop (lit e65e18d5), a
+// client writing 64 KiB messages ran about twice as fast with 32 KiB
+// chunks as with 4 KiB ones, and 16 KiB chunks, which still go through
+// the buffer, gained little. Its scratch space is pooled with the write
+// buffer, so only connections that are writing hold it.
+const writeChunk = 2 * writeBufferSize
+
+// serverAppendMax is the largest payload the server side appends to its
+// frame header in the scratch space, so that both go to the writer in one
+// Write. A larger payload is written after the header, without a copy of
+// its own.
+const serverAppendMax = 4096
 
 // frameWriter writes single frames to w. It is not safe for concurrent use;
 // the connection's single writer owns it.
@@ -62,7 +79,7 @@ func (fw *frameWriter) writeFrame(fin bool, rsv byte, op opcode, payload []byte)
 	}
 
 	if fw.server {
-		if len(payload) <= cap(b)-len(b) {
+		if len(payload) <= serverAppendMax {
 			return fw.write(append(b, payload...))
 		}
 		if err := fw.write(b); err != nil {
