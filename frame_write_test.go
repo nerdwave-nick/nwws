@@ -164,7 +164,7 @@ func TestFrameRoundTrip(t *testing.T) {
 		payload []byte
 	}
 	var frames []frame
-	for _, n := range []int{0, 1, 125, 126, 127, 4095, 4096, 4097, 65535, 65536, 70000} {
+	for _, n := range []int{0, 1, 125, 126, 127, 4095, 4096, 4097, 32767, 32768, 32769, 65535, 65536, 70000, 131077} {
 		p := make([]byte, n)
 		for i := range p {
 			p[i] = byte(i * 31)

@@ -71,6 +71,16 @@ What the table shows:
   writers share flushes. With a single writer of 64 KiB messages, gobwas is
   about 1.75× faster than nwws, and nwws about 2.3× faster than coder and
   gorilla. With 300 B messages, all four are equal within the noise.
+  - **Cause of the gap to gobwas:** the client's write path. An nwws
+    client masked large payloads in 4 KiB chunks and wrote them through its
+    16 KiB write buffer, so a 64 KiB message took five network writes and
+    two copies; gobwas takes two writes.
+  - **Since v0.2.2,** a client masks and writes large payloads in 32 KiB
+    chunks past the write buffer: two network writes and one copy per
+    64 KiB message. In a local A/B against v0.2.1 on an Intel laptop
+    (loopback TCP), single-writer 64 KiB throughput took about 0.75× the
+    time. Neither a run against gobwas nor one on GitHub runners has been
+    made yet, so the table still shows v0.2.0.
 - **Reading.**
   - **Whole-message reads of 1 MiB:** nwws is about twice as fast, because it
     allocates once per message at the exact size.

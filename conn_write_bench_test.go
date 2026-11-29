@@ -26,6 +26,12 @@ var writeBenchSizes = []struct {
 // it has no receive window that the kernel may shrink under memory
 // pressure, which can stall a writer for seconds.
 func benchUnixConn(b *testing.B) (*Conn, net.Conn) {
+	return benchUnixConnSide(b, true)
+}
+
+// benchUnixConnSide is benchUnixConn for either side: with server false,
+// the Conn is the client side, which masks what it writes.
+func benchUnixConnSide(b *testing.B, server bool) (*Conn, net.Conn) {
 	b.Helper()
 	ln, err := net.Listen("unix", filepath.Join(b.TempDir(), "s"))
 	if err != nil {
@@ -45,7 +51,7 @@ func benchUnixConn(b *testing.B) (*Conn, net.Conn) {
 	if s == nil {
 		b.Fatal("accept failed")
 	}
-	c := newConn(s, true, "", connConfig{readLimit: 2 << 20, closeTimeout: time.Second})
+	c := newConn(s, server, "", connConfig{readLimit: 2 << 20, closeTimeout: time.Second})
 	b.Cleanup(func() {
 		_ = peer.Close()
 		c.closeNow(ErrClosed)
@@ -58,13 +64,23 @@ func benchUnixConn(b *testing.B) (*Conn, net.Conn) {
 // goroutine sending back to back, and by 16 goroutines sending at once,
 // to a peer that reads as fast as it can over a Unix domain socket.
 func BenchmarkWriteThroughput(b *testing.B) {
+	benchWriteThroughput(b, true)
+}
+
+// BenchmarkClientWriteThroughput is BenchmarkWriteThroughput for a client
+// Conn, which masks every frame and writes large payloads in chunks.
+func BenchmarkClientWriteThroughput(b *testing.B) {
+	benchWriteThroughput(b, false)
+}
+
+func benchWriteThroughput(b *testing.B, server bool) {
 	for _, writers := range []struct {
 		name string
 		n    int
 	}{{"1writer", 1}, {"16writers", 16}} {
 		for _, size := range writeBenchSizes {
 			b.Run(writers.name+"/"+size.name, func(b *testing.B) {
-				c, peer := benchUnixConn(b)
+				c, peer := benchUnixConnSide(b, server)
 				go func() { _, _ = io.Copy(io.Discard, peer) }()
 				msg := make([]byte, size.n)
 				ctx := context.Background()
