@@ -385,3 +385,31 @@ func TestDirectWriteFailures(t *testing.T) {
 		}
 	})
 }
+
+// A client writes a 64 KiB message in at most two network writes, past
+// the write buffer, as larger writes carry a large payload faster over
+// TCP than writes of the buffer's size. The peer gets the payload intact.
+func TestClientLargeWriteNetworkWrites(t *testing.T) {
+	s, cl := tcpPair(t)
+	g := newGateConn(cl)
+	g.hold = 0 // hold no write
+	c := newConn(g, false, "", testConfig())
+	t.Cleanup(func() {
+		c.closeNow(ErrClosed)
+		c.wait()
+	})
+	peer := newRawPeer(t, s, true)
+	msg := make([]byte, 64<<10)
+	for i := range msg {
+		msg[i] = byte(i * 31)
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- c.Write(context.Background(), MessageBinary, msg) }()
+	peer.expectFrame(opBinary, msg)
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if n := g.count(); n > 2 {
+		t.Errorf("64 KiB client message took %d network writes, want at most 2", n)
+	}
+}
