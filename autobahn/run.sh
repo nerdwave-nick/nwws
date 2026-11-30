@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the Autobahn test suite against nwws, in Docker, in two passes:
+# Runs the Autobahn test suite against nwws, in Docker or Podman, in two passes:
 #   plain:   every section but 12 and 13, without compression;
 #   deflate: sections 12 and 13, with permessage-deflate on both echo peers.
 # Each pass runs
@@ -13,12 +13,15 @@
 # Environment:
 #   AUTOBAHN_PASSES the passes to run: plain, deflate or all (default all)
 #   AUTOBAHN_IMAGE  the suite's image (default crossbario/autobahn-testsuite:latest)
+#   AUTOBAHN_ENGINE the container command, docker or podman (default docker,
+#                   or podman when docker reaches a rootless Podman)
 #   GOFLAGS         passed to go build, for example GOFLAGS=-race
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
 image=${AUTOBAHN_IMAGE:-crossbario/autobahn-testsuite:latest}
+engine=${AUTOBAHN_ENGINE:-docker}
 passes=${AUTOBAHN_PASSES:-all}
 case $passes in
 plain) sides=(server client) ;;
@@ -40,7 +43,7 @@ pids=()
 containers=()
 cleanup() {
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-	for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+	for c in "${containers[@]}"; do "$engine" rm -f "$c" >/dev/null 2>&1 || true; done
 	rm -rf "$bin"
 }
 trap cleanup EXIT
@@ -65,7 +68,7 @@ fuzz_server() {
 	pids+=("$pid")
 	wait_port "${addr##*:}"
 	kill -0 "$pid" # the port is the echo server's, not another listener's
-	docker run --rm "${docker_args[@]}" wstest -m fuzzingclient -s "/config/$config" >"$bin/$config.log" 2>&1 ||
+	"$engine" run --rm "${docker_args[@]}" wstest -m fuzzingclient -s "/config/$config" >"$bin/$config.log" 2>&1 ||
 		{ tail -n 50 "$bin/$config.log" >&2; exit 1; }
 	kill "$pid"
 }
@@ -77,11 +80,11 @@ fuzz_client() {
 	shift 2
 	local container=nwws-autobahn-$$-$port
 	containers+=("$container")
-	docker run -d --name "$container" "${docker_args[@]}" \
+	"$engine" run -d --name "$container" "${docker_args[@]}" \
 		wstest -m fuzzingserver -s "/config/$config" -u 0 >/dev/null
 	wait_port "$port"
 	"$bin/echoclient" -url "ws://127.0.0.1:$port" "$@"
-	docker rm -f "$container" >/dev/null
+	"$engine" rm -f "$container" >/dev/null
 }
 
 echo "== building"
@@ -91,9 +94,31 @@ for side in "${sides[@]}"; do
 	rm -rf "${here:?}/reports/$side"
 	mkdir -p "$here/reports/$side"
 done
-# The suite runs on the host network, as the current user so that the
-# reports it writes are ours.
-docker_args=(--network host --user "$(id -u):$(id -g)"
+# The suite runs on the host network and writes the reports as the current
+# user. Rootful Docker runs it as that user. A rootless engine maps the
+# container's IDs into the user's subordinate range, where that user could
+# not write the reports: rootless Docker runs the suite as the container's
+# root, which is the current user outside, and rootless Podman maps the
+# current user to itself (--userns=keep-id), which only the podman command
+# takes.
+user_args=(--user "$(id -u):$(id -g)")
+if [[ $engine == podman ]]; then
+	if [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]]; then
+		user_args=(--userns=keep-id)
+	fi
+elif [[ $("$engine" info --format '{{json .SecurityOptions}}') == *name=rootless* ]]; then
+	if [[ $("$engine" version --format '{{range .Server.Components}}{{.Name}} {{end}}') != *Podman* ]]; then
+		user_args=()
+	elif command -v podman >/dev/null; then
+		echo "== $engine reaches a rootless Podman: running the suite with podman"
+		engine=podman
+		user_args=(--userns=keep-id)
+	else
+		echo "$engine reaches a rootless Podman, which needs the podman command (--userns=keep-id)" >&2
+		exit 1
+	fi
+fi
+docker_args=(--network host "${user_args[@]}"
 	-v "$here/config:/config:ro" -v "$here/reports:/reports" "$image")
 
 # The ports are also in the configurations.
