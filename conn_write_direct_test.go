@@ -83,8 +83,11 @@ func TestWriteCancelledInFlightAfterWrites(t *testing.T) {
 		t.Fatalf("Write = %v, want Canceled", err)
 	}
 	waitConnClosed(t, g)
-	if _, _, err := readMsg(t, c); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Read on an aborted connection = %v, want the abandoned write's Canceled", err)
+	// Later calls report a closed connection, not the abandoned Write's
+	// cancellation: a loop that retries on its own timeouts must not
+	// mistake the connection's end for one.
+	if _, _, err := readMsg(t, c); !errors.Is(err, ErrClosed) || errors.Is(err, context.Canceled) {
+		t.Fatalf("Read on an aborted connection = %v, want ErrClosed", err)
 	}
 }
 

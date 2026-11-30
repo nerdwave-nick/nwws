@@ -40,7 +40,9 @@ type writeReq struct {
 //
 // Cancelling ctx withdraws a message that is still queued; the connection
 // stays usable. A message already being written cannot be withdrawn
-// without corrupting the stream, so the connection is closed instead.
+// without corrupting the stream, so the connection is closed instead:
+// this Write returns ctx's error, and every other call on the connection
+// an error matching ErrClosed.
 // Write returns ErrClosed once Close or CloseNow has been called or the
 // peer's close frame has arrived, also when CloseNow cuts a pending write
 // short, and a *[CloseError] with StatusAbnormalClosure if the connection
@@ -92,9 +94,11 @@ func (c *Conn) awaitQueued(ctx context.Context, req *writeReq) error {
 }
 
 // abandonWrite closes the connection because the write in progress was
-// cancelled.
+// cancelled. The connection ends with ErrClosed, not with ctx's error:
+// only the cancelled Write reports that, so that other calls never take
+// the connection's end for a timeout of their own.
 func (c *Conn) abandonWrite(ctx context.Context) {
-	c.closeNow(fmt.Errorf("nwws: write abandoned, connection closed: %w", ctx.Err()))
+	c.closeNow(fmt.Errorf("%w: a write was abandoned when its context ended (%v)", ErrClosed, ctx.Err()))
 }
 
 // enqueue queues req for the write goroutine. After a close frame, no
