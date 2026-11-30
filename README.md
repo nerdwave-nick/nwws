@@ -314,6 +314,18 @@ on both sides.
 - **Turning it off.** Set `DisableLiveness`. The connection then sends no
   pings, but still answers the peer's.
 
+Liveness detects silence, not whether a connection is useful to the
+application. Any received byte resets the pong timeout, including a byte
+from a frame that never finishes. The peer cannot send a parseable Pong until
+it finishes that frame: control frames can appear between fragments of a
+message, but not inside a frame ([RFC 6455 §5.4](https://www.rfc-editor.org/rfc/rfc6455.html#section-5.4)).
+Requiring a matching Pong or a minimum amount of received data would make
+holding an incomplete frame's buffer cost more bandwidth. A strict Pong
+requirement could also disconnect a legitimate peer sending one large frame
+slowly. No liveness rule prevents a peer that answers pings from keeping an
+ordinary connection open; use connection limits and application idle policy
+for that case.
+
 ```go
 c, _, err := nwws.Dial(ctx, "wss://example.com/feed", &nwws.DialOptions{
 	ConnOptions: nwws.ConnOptions{
