@@ -1,3 +1,4 @@
 go test fuzz v1
 byte('\x12')
 []byte("1\f27Y2980Z0001z8X97\xcf!71xY2%0 \"7\"\xa0077X1\x9f1bb9Y&#aaY8\b2A01b1027171BB80A289\xbf")
+byte('\x02')

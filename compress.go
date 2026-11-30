@@ -50,9 +50,16 @@ type CompressionOptions struct {
 }
 
 // check reports an error for options that Accept and Dial refuse before
-// any upgrade or dial: a compression level out of range.
+// any upgrade or dial: an unknown read memory policy, or a compression
+// level out of range.
 func (o *ConnOptions) check() error {
-	if o == nil || o.Compression == nil {
+	if o == nil {
+		return nil
+	}
+	if !o.ReadMemory.valid() {
+		return fmt.Errorf("nwws: read memory policy %v is not one of the ReadMemoryPolicy constants", o.ReadMemory)
+	}
+	if o.Compression == nil {
 		return nil
 	}
 	switch l := o.Compression.Level; {

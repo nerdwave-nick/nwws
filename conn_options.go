@@ -74,6 +74,11 @@ type ConnOptions struct {
 	// Compression enables permessage-deflate compression (RFC 7692). It
 	// is used only when the peer enables it too. If nil, it is off.
 	Compression *CompressionOptions
+
+	// ReadMemory is how the connection takes memory for a message while
+	// its frames arrive; see [ReadMemoryPolicy]. The zero value is
+	// ReadMemoryPrefix.
+	ReadMemory ReadMemoryPolicy
 }
 
 // connConfig is the effective configuration of a connection.
@@ -84,6 +89,7 @@ type connConfig struct {
 	pingInterval time.Duration // zero when liveness is off
 	pongTimeout  time.Duration
 	deflate      *deflateConfig // nil without compression
+	readMemory   ReadMemoryPolicy
 }
 
 func (o *ConnOptions) config() connConfig {
@@ -116,5 +122,6 @@ func (o *ConnOptions) config() connConfig {
 	if o.DisableLiveness {
 		cfg.pingInterval, cfg.pongTimeout = 0, 0
 	}
+	cfg.readMemory = o.ReadMemory
 	return cfg
 }

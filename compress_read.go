@@ -55,17 +55,26 @@ func checkCompressedBit(h frameHeader) error {
 // connection with 1009. Invalid data fails it with 1007, as does text that
 // is not valid UTF-8, as soon as the output shows it. With pool, the
 // message's memory comes from the pool.
-func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byte, error) {
+func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool, policy ReadMemoryPolicy) ([]byte, error) {
 	d.src.start(h)
 	r := d.reader()
 	defer d.release(r)
 
 	// An incompressible message is no longer than its frames, so the
-	// first frame's length is a fair first guess. Up to firstReserve of it
-	// is taken at once, the rest once the output has filled that, so that
-	// a frame header alone cannot make the connection hold the memory it
-	// announces.
-	msg := newBuf(int(min(limit, max(512, min(h.length, firstReserve)))), int(limit), pool)[:0]
+	// first frame's length is a fair guess, hint. ReadMemoryEager takes it
+	// at once. ReadMemoryPrefix takes up to firstReserve of it, and the
+	// rest once the output has filled that, so that a frame header alone
+	// cannot make the connection hold the memory it announces.
+	// ReadMemoryGrow starts from growFirst and doubles as output comes.
+	hint := int(min(h.length, limit))
+	first := hint
+	switch policy {
+	case ReadMemoryPrefix:
+		first = min(hint, firstReserve)
+	case ReadMemoryGrow:
+		first, hint = min(hint, growFirst), 0
+	}
+	msg := newBuf(min(int(limit), max(512, first)), int(limit), pool)[:0]
 	var (
 		v     utf8Validator
 		probe [1]byte
@@ -85,10 +94,10 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 		case int64(len(msg)) == limit:
 			return nil, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes once decompressed", ErrMessageTooBig, limit)}
 		default:
-			// Grow to the first frame's length at least: the message has
-			// shown it needs more than the first guess.
+			// Grow to hint at least: the message has shown it needs
+			// more than the first guess.
 			l := len(msg)
-			msg = grow(msg, max(1, int(min(h.length, limit))-l), int(limit), pool)[:l+1]
+			msg = grow(msg, max(1, hint-l), int(limit), pool)[:l+1]
 			msg[l] = probe[0]
 		}
 		if text && !v.valid(msg, false) {
