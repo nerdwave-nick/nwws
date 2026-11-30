@@ -11,12 +11,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -354,4 +356,78 @@ func TestDialMutualTLS(t *testing.T) {
 			t.Fatal("dial succeeded without a client certificate")
 		}
 	})
+}
+
+// streamServer answers one handshake with head, then writes chunk over
+// and over until the client stops reading or 64 MiB are out. It returns
+// the URL and the number of bytes written so far.
+func streamServer(t *testing.T, head, chunk string) (string, *atomic.Int64) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeQuietly(t, ln)
+	var written atomic.Int64
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		_, _ = io.WriteString(c, head)
+		for written.Load() < 64<<20 {
+			_ = c.SetWriteDeadline(time.Now().Add(testTimeout))
+			n, err := io.WriteString(c, chunk)
+			written.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return "ws://" + ln.Addr().String(), &written
+}
+
+// A server that sends an endless response header is cut off once the
+// response passes maxResponseSize, instead of growing the client's
+// memory until the server stops.
+func TestDialResponseSizeLimit(t *testing.T) {
+	url, written := streamServer(t, "HTTP/1.1 101 Switching Protocols\r\nX-Endless: ", strings.Repeat("a", 32<<10))
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	_, _, err := Dial(ctx, url, nil)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Dial = %v, want an error before the deadline", err)
+	}
+	if !errors.Is(err, ErrBadHandshake) {
+		t.Errorf("Dial = %v, want ErrBadHandshake", err)
+	}
+	// What the server got out is the limit plus the sockets' buffers.
+	if n := written.Load(); n >= 32<<20 {
+		t.Errorf("the client read %d bytes of the response", n)
+	}
+}
+
+// A refused handshake whose body never ends returns at once, with the
+// start of the body kept, instead of reading the body to its end.
+func TestDialRejectionEndlessBody(t *testing.T) {
+	chunk := fmt.Sprintf("%x\r\n%s\r\n", 32<<10, strings.Repeat("b", 32<<10))
+	url, written := streamServer(t, "HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\n\r\n", chunk)
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	start := time.Now()
+	_, resp, err := Dial(ctx, url, nil)
+	if !errors.Is(err, ErrBadHandshake) {
+		t.Fatalf("Dial = %v after %v, want ErrBadHandshake", err, time.Since(start))
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if len(body) != maxRejectionBody {
+		t.Errorf("kept %d bytes of the body, want %d", len(body), maxRejectionBody)
+	}
+	if n := written.Load(); n >= 32<<20 {
+		t.Errorf("the client read %d bytes of the body", n)
+	}
 }
