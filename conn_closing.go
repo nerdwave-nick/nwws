@@ -21,13 +21,20 @@ func (c *Conn) CloseNow() error {
 }
 
 // writeErr returns the error a failed network write reports: why the
-// connection ended if this side has closed it, so that a Write cut short
-// by CloseNow or Close returns ErrClosed, or else StatusAbnormalClosure.
+// connection ended if that is known, so that a Write cut short by
+// CloseNow or Close returns ErrClosed and one ended by the write deadline
+// of a liveness timeout reports the timeout, or else
+// StatusAbnormalClosure.
 func (c *Conn) writeErr(werr error) error {
 	select {
 	case <-c.closed:
 		return c.endErr()
 	default:
-		return &CloseError{Code: StatusAbnormalClosure, err: werr}
 	}
+	c.errMu.Lock()
+	defer c.errMu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	return &CloseError{Code: StatusAbnormalClosure, err: werr}
 }

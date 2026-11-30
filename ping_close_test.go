@@ -2,6 +2,7 @@ package nwws
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
@@ -67,8 +68,10 @@ func TestLivenessTimeoutFrozenPeer(t *testing.T) {
 	if limit := interval + timeout + livenessCloseWait + slack; elapsed < timeout || elapsed > limit {
 		t.Fatalf("detected after %v, want between %v and %v", elapsed, timeout, limit)
 	}
-	if err := waitErr(t, written); err == nil {
-		t.Fatal("the blocked Write succeeded")
+	// The blocked Write reports the timeout too, not the write deadline
+	// that ended it.
+	if err := waitErr(t, written); !errors.Is(err, ErrLivenessTimeout) {
+		t.Fatalf("the blocked Write = %v, want ErrLivenessTimeout", err)
 	}
 	waitDone(t, c)
 	if n := livenessGoroutines(); n != 0 {
