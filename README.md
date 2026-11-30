@@ -443,7 +443,7 @@ linux/amd64, loopback TCP, binary messages):
 
 | | 300 B | 64 KiB | 1 MiB |
 | --- | --- | --- | --- |
-| `Read` | 1 alloc, 320 B | 1 alloc, 64 KiB | 1 alloc, 1 MiB |
+| `Read` | 1 alloc, 320 B | 1 alloc, 64 KiB | 2 allocs, 1.06 MiB |
 | `ReadInto` | **0** allocs, 1 B | **0** allocs, 10 B | **0** allocs, 1.7 KB |
 | `Read`, compressed | 2 allocs, 516 B | 8 allocs, 192 KB | 18 allocs, 2.7 MB |
 | `ReadInto`, compressed | 1 alloc, 2 B | 5 allocs, 522 B | 13 allocs, 94 KB |
@@ -453,6 +453,13 @@ linux/amd64, loopback TCP, binary messages):
   up to one read-ahead budget of messages takes new memory. With several
   Ps, `sync.Pool` may need one buffer more per P before it serves every
   message.
+- A frame larger than 64 KiB that needs new memory gets 64 KiB at its
+  header and the rest once the peer has sent those, so that a header
+  alone cannot make the connection hold a read limit's worth of memory.
+  That costs `Read` one more allocation and a 64 KiB copy per 1 MiB
+  message: about 7 % on whole 1 MiB reads in the comparison harness,
+  measured interleaved on an Intel laptop. `ReadInto` into a buffer large
+  enough is not affected.
 - Compressed messages are text, compressed at level 1 without context
   takeover. What remains is allocated inside `compress/flate`, mostly
   Huffman tables for each block.

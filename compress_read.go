@@ -61,8 +61,11 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 	defer d.release(r)
 
 	// An incompressible message is no longer than its frames, so the
-	// first frame's length is a fair first guess.
-	msg := newBuf(int(min(limit, max(512, h.length))), int(limit), pool)[:0]
+	// first frame's length is a fair first guess. Up to firstReserve of it
+	// is taken at once, the rest once the output has filled that, so that
+	// a frame header alone cannot make the connection hold the memory it
+	// announces.
+	msg := newBuf(int(min(limit, max(512, min(h.length, firstReserve)))), int(limit), pool)[:0]
 	var (
 		v     utf8Validator
 		probe [1]byte
@@ -82,8 +85,11 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 		case int64(len(msg)) == limit:
 			return nil, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes once decompressed", errMessageTooLarge, limit)}
 		default:
-			msg = grow(msg, 1, int(limit), pool)
-			msg[len(msg)-1] = probe[0]
+			// Grow to the first frame's length at least: the message has
+			// shown it needs more than the first guess.
+			l := len(msg)
+			msg = grow(msg, max(1, int(min(h.length, limit))-l), int(limit), pool)[:l+1]
+			msg[l] = probe[0]
 		}
 		if text && !v.valid(msg, false) {
 			return nil, &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
