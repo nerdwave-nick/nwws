@@ -43,6 +43,12 @@ const takeoverDelay = 2 * time.Millisecond
 // always. A 16 KiB threshold measured the same on the benchmarks, whose
 // sizes are 300 B, 64 KiB and 1 MiB (runs 39487695170 and 39487699129);
 // 64 KiB keeps caller reads for more message sizes.
+//
+// Reading ahead costs CPU: the copy out of the read-ahead buffer and the
+// wake-ups between two goroutines. On an Intel laptop, a stream of 64 KiB
+// messages over loopback used about a third more CPU per message, client
+// and server together, than with this threshold just above 64 KiB, at the
+// same throughput (lit e65e18d5). The EPYC result above is why it stays.
 const readAheadSize = 64 << 10
 
 // readIntoCallerSize is the message size from which ReadInto reads

@@ -21,17 +21,12 @@ var writeBenchSizes = []struct {
 	{"64KiB", 64 << 10},
 }
 
-// benchUnixConn returns the server side of a Unix domain socket as a
-// Conn, with liveness off, and the raw client end. Unlike loopback TCP,
-// it has no receive window that the kernel may shrink under memory
-// pressure, which can stall a writer for seconds.
-func benchUnixConn(b *testing.B) (*Conn, net.Conn) {
-	return benchUnixConnSide(b, true)
-}
-
-// benchUnixConnSide is benchUnixConn for either side: with server false,
-// the Conn is the client side, which masks what it writes.
-func benchUnixConnSide(b *testing.B, server bool) (*Conn, net.Conn) {
+// benchUnixConn returns one side of a Unix domain socket as a Conn, with
+// liveness off, and the raw other end: the server side, or with server
+// false the client side, which masks what it writes. Unlike loopback TCP,
+// a Unix socket has no receive window that the kernel may shrink under
+// memory pressure, which can stall a writer for seconds.
+func benchUnixConn(b *testing.B, server bool) (*Conn, net.Conn) {
 	b.Helper()
 	ln, err := net.Listen("unix", filepath.Join(b.TempDir(), "s"))
 	if err != nil {
@@ -80,7 +75,7 @@ func benchWriteThroughput(b *testing.B, server bool) {
 	}{{"1writer", 1}, {"16writers", 16}} {
 		for _, size := range writeBenchSizes {
 			b.Run(writers.name+"/"+size.name, func(b *testing.B) {
-				c, peer := benchUnixConnSide(b, server)
+				c, peer := benchUnixConn(b, server)
 				go func() { _, _ = io.Copy(io.Discard, peer) }()
 				msg := make([]byte, size.n)
 				ctx := context.Background()

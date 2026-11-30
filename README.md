@@ -12,20 +12,20 @@ go get github.com/nerdwave-nick/nwws
 
 ## Status and comparison
 
-nwws is young. It is at v0.2.0, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
+nwws is young. It is at v0.2.2, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
 
-So far it has been compared with [coder/websocket](https://github.com/coder/websocket) v1.8.15, [gorilla/websocket](https://github.com/gorilla/websocket) v1.5.3 and [gobwas/ws](https://github.com/gobwas/ws) v1.4.0, in October 2026. Other Go implementations have not been compared, including:
+So far it has been compared with [coder/websocket](https://github.com/coder/websocket) v1.8.15, [gorilla/websocket](https://github.com/gorilla/websocket) v1.5.3 and [gobwas/ws](https://github.com/gobwas/ws) v1.4.0, in October and November 2026. Other Go implementations have not been compared, including:
 - [gws](https://github.com/lxzan/gws);
 - [fasthttp/websocket](https://github.com/fasthttp/websocket);
 - `golang.org/x/net/websocket`.
 
 Nothing here claims nwws is better than those.
 
-**Conformance.** All five libraries ran the Autobahn test suite with the same configuration, as server and as client. Each cell shows server / client:
+**Conformance.** All four libraries ran the Autobahn test suite with the same configuration, as server and as client. Each cell shows server / client:
 
 | Library | Plain, 301 cases per side | permessage-deflate, 216 cases per side |
 | --- | --- | --- |
-| nwws v0.2.0 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
+| nwws v0.2.2 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
 | coder/websocket v1.8.15 | 222 OK, 76 FAILED, 3 INFORMATIONAL / the same | 180 OK, 36 UNIMPLEMENTED / 144 OK, 72 UNIMPLEMENTED |
 | gorilla/websocket v1.5.3 | 223 OK, 75 FAILED, 3 INFORMATIONAL / the same | 216 OK / 36 OK, 108 FAILED, 72 UNIMPLEMENTED |
 | gobwas/ws v1.4.0 (wsutil helpers) | 298 OK, 3 INFORMATIONAL / the same | 144 OK, 72 UNIMPLEMENTED / the same |
@@ -38,62 +38,79 @@ Notes on the table:
 
 **Performance.** These results come from the
 [comparison benchmarks](benchmarks/compare). They were run with the manual
-`bench.yml` workflow (run 39611938175) on a GitHub runner (AMD EPYC 9V74,
-4 vCPU, Go 1.27), over plaintext loopback TCP. Each figure is a median of
+`bench.yml` workflow (run 46384318526) on a GitHub runner (AMD EPYC 9V45,
+4 vCPU, Go 1.27.0), over plaintext loopback TCP. Each figure is a median of
 10 runs. Settings:
 - binary messages;
 - compression off;
 - nwws liveness off;
 - each library's own concurrency rules.
 
-Versions: nwws v0.2.0, coder v1.8.15, gorilla v1.5.3, gobwas v1.4.0
-(October 2026). gobwas is used through its `wsutil` helpers.
+Versions: nwws v0.2.2, coder v1.8.15, gorilla v1.5.3, gobwas v1.4.0
+(November 2026). gobwas is used through its `wsutil` helpers.
 
 | Benchmark | nwws | coder | gorilla | gobwas |
 | --- | --- | --- | --- | --- |
-| Round trip, 300 B (lower is better) | 17.2 µs | 20.5 µs | 17.1 µs | **16.6 µs** |
-| One writer, 300 B | 38.0 MiB/s | 38.8 MiB/s | 36.4 MiB/s | 40.7 MiB/s |
-| One writer, 64 KiB | 1.02 GiB/s | 436 MiB/s | 478 MiB/s | **1.79 GiB/s** |
-| 16 concurrent writers, 300 B | **149 MiB/s** | 26.6 MiB/s | 37.0 MiB/s | 39.8 MiB/s |
-| 1 MiB reads, whole message | **3.46 GiB/s** | 1.67 GiB/s | 1.70 GiB/s | 1.63 GiB/s |
-| 1 MiB reads, reused buffer | 5.09 GiB/s | **6.01 GiB/s** | 5.33 GiB/s | 5.38 GiB/s |
+| Round trip, 300 B (lower is better) | 15.0 µs | 17.4 µs | 14.9 µs | **14.6 µs** |
+| One writer, 300 B | 43.5 MiB/s | 46.2 MiB/s | 46.4 MiB/s | **49.3 MiB/s** |
+| One writer, 64 KiB | 2.77 GiB/s | 531 MiB/s | 542 MiB/s | **2.89 GiB/s** |
+| 16 concurrent writers, 300 B | **194 MiB/s** | 36.9 MiB/s | 40.7 MiB/s | 42.3 MiB/s |
+| 1 MiB reads, whole message | 2.49 GiB/s | 2.50 GiB/s | 2.57 GiB/s | 2.67 GiB/s |
+| 1 MiB reads, reused buffer | 7.34 GiB/s | 7.41 GiB/s | **7.94 GiB/s** | 7.84 GiB/s |
 | Allocations per round trip | **0** | 24 | 3 | 3 |
 | Idle connection: heap | **7.1 KB** | 10.8 KB | 8.9 KB | 9.1 KB |
 | Idle connection: goroutines | 1 | 1 | 1 | 1 |
 
 What the table shows:
 - **Round-trip latency.** nwws is level with gorilla (within 1 %), 3 %
-  behind gobwas, and 16 % ahead of coder.
+  behind gobwas, and 14 % ahead of coder.
   - In v0.1.0 nwws was 2–3.5× slower, because each message woke a thread on
     another CPU when passing from nwws's read goroutine to `Read`.
   - Since v0.2.0, `Read` reads frames itself while nothing is queued.
 - **Writing.** nwws is clearly ahead with concurrent writers, because
-  writers share flushes. With a single writer of 64 KiB messages, gobwas is
-  about 1.75× faster than nwws, and nwws about 2.3× faster than coder and
-  gorilla. With 300 B messages, all four are equal within the noise.
-  - **Cause of the gap to gobwas:** the client's write path. An nwws
-    client masked large payloads in 4 KiB chunks and wrote them through its
-    16 KiB write buffer, so a 64 KiB message took five network writes and
-    two copies; gobwas takes two writes.
+  writers share flushes: 4.6–5.3× the others. With a single writer of
+  64 KiB messages, gobwas is 4 % faster than nwws, and nwws about 5× faster
+  than coder and gorilla. With 300 B messages, gobwas is about 12 % ahead
+  of nwws and coder and gorilla about 6 %; these runs spread by 7–12 %.
+  - **Single writer, 64 KiB, before v0.2.2:** in the v0.2.0 run (run
+    39611938175, EPYC 9V74), gobwas was about 1.75× faster than nwws. The
+    cause was the client's write path: an nwws client masked large
+    payloads in 4 KiB chunks and wrote them through its 16 KiB write
+    buffer, so a 64 KiB message took five network writes and two copies;
+    gobwas takes two writes.
   - **Since v0.2.2,** a client masks and writes large payloads in 32 KiB
     chunks past the write buffer: two network writes and one copy per
     64 KiB message. In a local A/B against v0.2.1 on an Intel laptop
     (loopback TCP), single-writer 64 KiB throughput took about 0.75× the
-    time. Neither a run against gobwas nor one on GitHub runners has been
-    made yet, so the table still shows v0.2.0.
+    time. Over a Wi-Fi LAN of about 15 MB/s, both versions ran at the
+    link's speed: the link, not the write pattern, set the pace.
 - **Reading.**
-  - **Whole-message reads of 1 MiB:** nwws is about twice as fast, because it
-    allocates once per message at the exact size.
-  - **Reads into a reused buffer:** in this v0.2.0 run, nwws was 5–15 %
-    slower than the others.
+  - **Whole-message reads of 1 MiB:** all four are level in this run.
+    nwws allocates once per message at the exact size, the others about
+    twice the message, and in the v0.2.0 run on an EPYC 9V74 nwws read
+    about twice as fast. On this runner nwws's runs are bimodal: 3 of 10
+    took 213–300 µs, the other 7 took 370–425 µs, where the others took
+    350–416 µs.
+    - **Cause of the spread:** page faults, not the read path. Each
+      message is a fresh 1 MiB allocation with little else live, and Go
+      returns freed memory to the kernel in the background, so later
+      messages fault their pages in again. The first runs in a process are
+      fast; later ones fault more. See
+      [Measurements](#measurements) under reused buffers.
+  - **Reads into a reused buffer:** nwws is level with coder, and 6–8 %
+    behind gobwas and gorilla. In the v0.2.0 run it was 5–15 % behind all
+    three.
     - **Cause:** large messages went through nwws's read goroutine and were
       copied into the caller's buffer.
     - **Since v0.2.1,** `ReadInto` reads messages of 256 KiB or more straight
       into the caller's buffer. In an A/B run on GitHub runners (run
       39745595539, three EPYC 9V45 jobs), 1 MiB reused-buffer reads got
-      6–9 % faster than v0.2.0, which narrows the gap to coder to 2–9 %.
+      6–9 % faster than v0.2.0.
     - **Smaller messages keep read-ahead:** reading 64 KiB messages in the
-      caller was 23–32 % slower on those CPUs.
+      caller was 23–32 % slower on those CPUs. Read-ahead costs CPU instead:
+      on an Intel laptop, a 64 KiB stream over loopback used about a third
+      more CPU per message, client and server together, than with the
+      server reading in the caller, at the same throughput.
 - **Idle connections.** nwws keeps the least heap per connection. All four
   run one goroutine per connection: the application's reader.
 - **Allocations.** nwws allocates nothing per round trip or per write.
@@ -318,9 +335,10 @@ if errors.Is(err, nwws.ErrLivenessTimeout) {
 An idle connection keeps little memory and one goroutine, liveness
 included.
 
-- **Write buffer.** The 16 KiB write buffer and the frame writer's scratch
-  space come from a pool when frames are written, and go back once nothing
-  is left to write. An idle connection holds neither.
+- **Write buffer.** The 16 KiB write buffer and the frame writer's 32 KiB
+  scratch space, about 48 KiB together, come from a pool when frames are
+  written, and go back once nothing is left to write. An idle connection
+  holds neither.
 - **Goroutines.** One goroutine reads frames, unless a `Read` waits and
   reads them itself. Queued frames are written by a goroutine that runs
   only while there are any. Liveness runs on a timer, which is a goroutine
@@ -434,6 +452,19 @@ linux/amd64, loopback TCP, binary messages):
 - Compressed messages are text, compressed at level 1 without context
   takeover. What remains is allocated inside `compress/flate`, mostly
   Huffman tables for each block.
+- **Page faults.** A loop of `Read`s of large messages, with little else
+  live on the heap, can spend much of its time in page faults. Go returns
+  freed memory to the kernel in the background, and the next messages
+  fault it back in, page by page once the kernel's transparent huge pages
+  are split. With 1 MiB messages on an Intel laptop (Go 1.27.4, Linux
+  7.3, transparent huge pages always on), rounds of 400 `Read`s took
+  4–10 faults and about 150–180 µs per message while the memory was
+  fresh, and 50–155 faults and 210–350 µs once it was not. `ReadInto`
+  took under 0.5 faults and 100–110 µs per message. `Read` with
+  `GOGC=400` or `GODEBUG=madvdontneed=0`, which keep the freed memory,
+  took no faults, at the speed of the fresh rounds. In the comparison
+  harness, coder and gobwas, which allocate per message too, took 91 and
+  42 faults per whole 1 MiB message, and nwws 16.
 - `BenchmarkLargeReadInto` compares with `BenchmarkLargeRead` on 1 MiB
   messages. Among runs at a matching speed index (see that benchmark),
   `ReadInto` read 2.9–3.3 GB/s against 2.5–2.7 GB/s for `Read`

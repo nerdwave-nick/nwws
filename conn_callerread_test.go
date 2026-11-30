@@ -413,13 +413,6 @@ func TestCloseStartsReadGoroutine(t *testing.T) {
 	c.wait()
 }
 
-// roleOf returns who holds the reader role.
-func roleOf(c *Conn) int {
-	c.rmu.Lock()
-	defer c.rmu.Unlock()
-	return c.role
-}
-
 // roleCounter checks transitions of the reader role through Conn.freed,
 // the count of times it was freed for the Reads, which the takeover timer
 // leaves alone: the takeover delay may pass at any point, so who holds

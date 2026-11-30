@@ -15,7 +15,7 @@ It runs in two passes:
 
 ## Running
 
-Docker is required, nothing else beyond Go. From the repository root:
+Docker or Podman is required, nothing else beyond Go. From the repository root:
 
 ```sh
 ./autobahn/run.sh
@@ -28,6 +28,13 @@ overrides it) on the host network, and checks the results with
 every case passes. A full run takes
 a few minutes, most of it in the deflate pass. To run the nwws side under
 the race detector, set `GOFLAGS=-race`.
+
+The script runs the suite with `docker`; `AUTOBAHN_ENGINE=podman` runs it
+with `podman`. The suite writes the reports as the current user: as that
+user under rootful Docker, as the container's root under rootless Docker,
+and with `--userns=keep-id` under rootless Podman. When `docker` reaches a
+rootless Podman, the script uses `podman` instead, because only it takes
+that option.
 
 `AUTOBAHN_PASSES` selects the passes to run: `plain`, `deflate` or `all`
 (the default). Only the reports of the passes run are replaced and checked:
