@@ -335,9 +335,10 @@ if errors.Is(err, nwws.ErrLivenessTimeout) {
 An idle connection keeps little memory and one goroutine, liveness
 included.
 
-- **Write buffer.** The 16 KiB write buffer and the frame writer's scratch
-  space come from a pool when frames are written, and go back once nothing
-  is left to write. An idle connection holds neither.
+- **Write buffer.** The 16 KiB write buffer and the frame writer's 32 KiB
+  scratch space, about 48 KiB together, come from a pool when frames are
+  written, and go back once nothing is left to write. An idle connection
+  holds neither.
 - **Goroutines.** One goroutine reads frames, unless a `Read` waits and
   reads them itself. Queued frames are written by a goroutine that runs
   only while there are any. Liveness runs on a timer, which is a goroutine
