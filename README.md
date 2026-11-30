@@ -82,7 +82,8 @@ What the table shows:
     chunks past the write buffer: two network writes and one copy per
     64 KiB message. In a local A/B against v0.2.1 on an Intel laptop
     (loopback TCP), single-writer 64 KiB throughput took about 0.75× the
-    time.
+    time. Over a Wi-Fi LAN of about 15 MB/s, both versions ran at the
+    link's speed: the link, not the write pattern, set the pace.
 - **Reading.**
   - **Whole-message reads of 1 MiB:** all four are level in this run.
     nwws allocates once per message at the exact size, the others about
