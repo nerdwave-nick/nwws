@@ -8,9 +8,10 @@ import (
 
 // firstReserve is the most new memory a frame header makes the connection
 // take for the frame's payload before any of it arrives. Once the peer has
-// sent that much of the frame, the rest of it is reserved in one go, so a
-// peer can make a connection hold at most about limit/firstReserve times
-// the bytes it sent, instead of a read limit's worth for a header. A
+// sent that much of the frame, the rest of it is reserved in one go. So a
+// header alone holds firstReserve bytes instead of a read limit's worth,
+// and the rest takes at most about limit/firstReserve times what the peer
+// has sent. A
 // large frame read into new memory pays one allocation and one copy of
 // firstReserve bytes more for it: interleaved on an Intel laptop, whole
 // 1 MiB Reads in the comparison harness took about 7 % longer, and
