@@ -44,7 +44,9 @@ const (
 	// for a frame's first bytes, then twice as much each time the peer has
 	// filled what there is. The memory held stays within about twice what
 	// the peer has sent, plus 4 KiB. A large message costs a copy of
-	// itself and a few allocations more.
+	// itself and a few allocations more: measured, whole Reads of plain
+	// 64 KiB and 1 MiB messages took about 1.7 times as long as with
+	// ReadMemoryPrefix. ReadInto into a buffer with room is not affected.
 	ReadMemoryGrow
 )
 

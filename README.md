@@ -136,6 +136,8 @@ these numbers.
 | `CloseError` | Reports how a connection ended: the peer's close code and reason, or `StatusAbnormalClosure` (1006) if it was lost. |
 | `ErrClosed` | Write and Close return it once the connection is closing, and Read and Write after `CloseNow`. |
 | `ConnOptions` | The connection options, embedded in `AcceptOptions` and `DialOptions`. |
+| `ReadMemoryPolicy` | How a connection takes memory for incoming frames, set with `ConnOptions.ReadMemory`. See [Read memory](#read-memory). |
+| `ErrMessageTooBig`, `ErrInvalidUTF8` | Matched by the error of a peer's message beyond the read limit or of text that is not UTF-8; `Write` refuses invalid text with `ErrInvalidUTF8`. |
 
 ### Connection behaviour
 
@@ -330,7 +332,8 @@ holding an incomplete frame's buffer cost more bandwidth. A strict Pong
 requirement could also disconnect a legitimate peer sending one large frame
 slowly. No liveness rule prevents a peer that answers pings from keeping an
 ordinary connection open; use connection limits and application idle policy
-for that case.
+for that case. How much memory such a frame holds depends on
+`ConnOptions.ReadMemory`; see [Peers that send slowly](#peers-that-send-slowly).
 
 ```go
 c, _, err := nwws.Dial(ctx, "wss://example.com/feed", &nwws.DialOptions{
@@ -392,7 +395,9 @@ budget.
   connection stops reading until `Read` makes room. TCP then pushes back on
   the peer, and the peer's pings go unanswered meanwhile.
 - **Memory.** Reading takes at most the budget plus one message being
-  read, so `ReadBuffer + ReadLimit` per connection.
+  read, so `ReadBuffer + ReadLimit` per connection. How soon a message
+  being read takes its memory depends on the
+  [read memory policy](#read-memory).
 - **Order.** Messages reach `Read` in the order they arrived. A protocol
   violation is reported after the messages before it.
 - **End.** When the connection ends, `Read` still returns the messages
@@ -412,6 +417,80 @@ c, err := nwws.Accept(w, r, &nwws.AcceptOptions{
 	ConnOptions: nwws.ConnOptions{ReadBuffer: 4 << 20}, // 4 MiB of read-ahead
 })
 ```
+
+## Read memory
+
+`ConnOptions.ReadMemory` chooses how a connection takes memory for a
+message while its frames arrive: from the length a frame header
+announces, or from the bytes the peer has actually sent. A header can
+announce up to `ReadLimit`.
+
+| Policy | Memory a frame takes | Header alone | After the peer sent *n* bytes of the frame |
+| --- | --- | --- | --- |
+| `ReadMemoryPrefix` (default) | At most 64 KiB at the header, the rest of the frame once those 64 KiB have arrived | ≤ 64 KiB | the whole frame, up to `ReadLimit`, once *n* ≥ 64 KiB |
+| `ReadMemoryEager` | The whole announced length at the header | the whole frame, up to `ReadLimit` | the whole frame |
+| `ReadMemoryGrow` | At most 4 KiB at the header, then twice as much each time the peer has filled it | ≤ 4 KiB | about 2*n* + 4 KiB |
+
+- **Where it applies.** To every read: `Read` reading frames itself, the
+  read-ahead, and `ReadInto` into memory of the connection's own. A
+  `ReadInto` buffer with room for the message is used as it is, whatever
+  the policy. For a compressed message, the policy sets the first guess of
+  the decompressed size, which the first frame's length gives.
+- **Measured memory.** Per connection, with a header announcing just
+  under 1 MiB (`TestReadMemoryHeld`, 16 connections, connection included):
+  a header alone held about 75 KiB with prefix, 1 MiB with eager and
+  19 KiB with grow; 100 KiB into the frame, about 1 MiB with prefix and
+  eager, and 136 KiB with grow.
+- **Measured cost.** `BenchmarkReadMemory`, 12 rounds with the policies
+  interleaved, pinned to 4 CPUs of an Intel laptop (Go 1.27.4), compared
+  with prefix:
+  - **Eager** made no significant difference in any case. It saves whole
+    1 MiB `Read`s one allocation of the two and the 64 KiB copy; in an
+    earlier interleaved run of the comparison harness, whole 1 MiB reads
+    took about 7 % longer with prefix than with eager (p = 0.04).
+  - **Grow** made whole `Read`s of plain messages take 1.7 times as long
+    at 64 KiB and at 1 MiB (all 12 rounds, p < 0.001), with 5 and 9
+    allocations instead of 1 and 2, and twice the bytes allocated.
+    Compressed 64 KiB `Read`s took 1.13 times as long (p = 0.04); at
+    1 MiB it made no significant difference and allocated a quarter less.
+  - Small messages, and `ReadInto` into a buffer with room, showed no
+    significant difference with any policy.
+- **Choosing.** Prefix suits most servers. Eager suits peers that are
+  trusted, such as a client talking to its own server. Grow suits servers
+  facing many untrusted peers, where memory per byte received matters more
+  than the speed of large `Read`s; `ReadInto` with a buffer large enough
+  keeps large messages fast under any policy.
+
+### Peers that send slowly
+
+A peer can open a connection, send a frame header, and then send the
+frame's payload a byte at a time, or not at all. The connection holds
+what the policy took for that frame for as long as it lives. Liveness
+does not end it: any byte from the peer shows it alive, and the peer
+cannot answer a ping before its frame is done, as control frames go only
+between frames (see [Liveness](#liveness)). So liveness cannot tell such
+a peer from a slow link, and a stricter rule would also cut off honest
+slow links.
+
+**This risk cannot be eliminated.** A peer that answers pings can hold a
+connection open for good, and with it the memory of the message it is
+sending and the messages queued for `Read`. What the policy decides is
+how much memory each byte the peer sends buys, as the table above shows:
+with eager, a few bytes of header buy up to `ReadLimit`; with prefix,
+64 KiB, and `ReadLimit` once the peer has sent 64 KiB; with grow, about
+twice what the peer sent. Whatever the policy, a connection holds at
+most `ReadBuffer + ReadLimit` for reading, plus its idle cost.
+
+Bound the rest outside the connection:
+
+- **Authenticate before `Accept`**, with a token or client certificate
+  checked in the HTTP handler, so that unknown peers never reach frame
+  parsing.
+- **Limit connections**, per peer and in total.
+- **Keep `ReadLimit` and `ReadBuffer`** as small as the application allows.
+- **Give messages a deadline** in the application: a `Read` with a ctx
+  deadline returns when a message does not complete in time, and the
+  application can then close the connection.
 
 ## Reading into a reused buffer
 
@@ -471,13 +550,11 @@ linux/amd64, loopback TCP, binary messages):
   up to one read-ahead budget of messages takes new memory. With several
   Ps, `sync.Pool` may need one buffer more per P before it serves every
   message.
-- A frame larger than 64 KiB that needs new memory gets 64 KiB at its
-  header and the rest once the peer has sent those, so that a header
-  alone cannot make the connection hold a read limit's worth of memory.
-  That costs `Read` one more allocation and a 64 KiB copy per 1 MiB
-  message: about 7 % on whole 1 MiB reads in the comparison harness,
-  measured interleaved on an Intel laptop. `ReadInto` into a buffer large
-  enough is not affected.
+- The figures are for the default read memory policy, `ReadMemoryPrefix`:
+  a frame larger than 64 KiB that needs new memory gets 64 KiB at its
+  header and the rest once the peer has sent those, which costs a 1 MiB
+  `Read` the second allocation. `ReadMemoryEager` reads it with one; see
+  [Read memory](#read-memory).
 - Compressed messages are text, compressed at level 1 without context
   takeover. What remains is allocated inside `compress/flate`, mostly
   Huffman tables for each block.
