@@ -6,6 +6,18 @@ import (
 	"math"
 )
 
+// firstReserve is the most new memory a frame header makes the connection
+// take for the frame's payload before any of it arrives. Once the peer has
+// sent that much of the frame, the rest of it is reserved in one go. So a
+// header alone holds firstReserve bytes instead of a read limit's worth,
+// and the rest takes at most about limit/firstReserve times what the peer
+// has sent. A
+// large frame read into new memory pays one allocation and one copy of
+// firstReserve bytes more for it: interleaved on an Intel laptop, whole
+// 1 MiB Reads in the comparison harness took about 7 % longer, and
+// ReadInto into a buffer large enough nothing (lit 2787c2a7).
+const firstReserve = 64 << 10
+
 // readState is the position in the frame stream. It is kept in the
 // connection rather than on a goroutine's stack, so that whoever holds
 // the reader role, the read goroutine or a Read, resumes where the
@@ -27,6 +39,7 @@ type readState struct {
 	// The frame being read, once its header is read.
 	h       frameHeader
 	inFrame bool
+	start   int                     // where h's payload starts in msg
 	off     int64                   // payload bytes of h read so far
 	skip    bool                    // its payload is skipped, as Close has started
 	ctl     [maxControlPayload]byte // a control frame's payload
@@ -117,7 +130,7 @@ func (c *Conn) readFrameHeader() (h frameHeader, compressed bool, err error) {
 	case h.rsv&rsv1Bit != 0:
 		return h, true, nil
 	case h.length > room:
-		return h, false, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes", errMessageTooLarge, limit)}
+		return h, false, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes", ErrMessageTooBig, limit)}
 	default:
 		if !rs.inMsg {
 			rs.typ, rs.inMsg, rs.text, rs.pool = h.opcode, true, utf8Validator{}, c.pooling.Load()
@@ -125,7 +138,8 @@ func (c *Conn) readFrameHeader() (h frameHeader, compressed bool, err error) {
 				rs.msg, rs.user = rs.userBuf[:0], true
 			}
 		}
-		rs.grow(int(h.length), int(limit))
+		rs.start = len(rs.msg)
+		rs.reserve(int(h.length), int(limit))
 	}
 	return h, false, nil
 }
@@ -151,13 +165,19 @@ func (c *Conn) readControlFrame() error {
 // reading drains the network connection without pausing to unmask.
 func (c *Conn) readDataPayload() error {
 	rs := &c.rs
-	start := len(rs.msg) - int(rs.h.length)
+	start := rs.start
 	payload := rs.msg[start:]
 	text := rs.typ == opText
 	for rs.off < rs.h.length {
+		if int(rs.off) == len(payload) {
+			// The peer has sent what reserve took at first: the frame
+			// is real, so the rest of it gets its memory now.
+			rs.grow(int(rs.h.length-rs.off), int(c.cfg.readLimit))
+			payload = rs.msg[start:]
+		}
 		err := c.readChunk(payload, text)
 		if text && !rs.text.valid(rs.msg[:start+int(rs.off)], false) {
-			return &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+			return &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 		}
 		if err != nil {
 			return err
@@ -165,7 +185,7 @@ func (c *Conn) readDataPayload() error {
 	}
 	rs.inFrame = false
 	if text && !rs.text.valid(rs.msg, rs.h.fin) {
-		return &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+		return &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 	}
 	if !text && rs.h.masked {
 		maskBytes(rs.h.key, 0, payload)
@@ -174,7 +194,8 @@ func (c *Conn) readDataPayload() error {
 }
 
 // readChunk reads what the network delivers of payload, the current
-// frame's whole payload, from rs.off on, and unmasks it with unmask.
+// frame's payload or as much of it as has memory, from rs.off on, and
+// unmasks it with unmask.
 func (c *Conn) readChunk(payload []byte, unmask bool) error {
 	rs := &c.rs
 	p := payload[rs.off:]
@@ -183,10 +204,22 @@ func (c *Conn) readChunk(payload []byte, unmask bool) error {
 		maskBytes(rs.h.key, int(rs.off&3), p[:n])
 	}
 	rs.off += int64(n)
-	if err != nil && rs.off < int64(len(payload)) {
+	if err != nil && rs.off < rs.h.length {
 		return noEOF(err)
 	}
 	return nil
+}
+
+// reserve extends the message by the n bytes of a frame's payload, within
+// limit, as far as the buffer has room for them. Beyond that it takes at
+// most firstReserve bytes of new memory, so that a frame header alone
+// cannot make the connection hold the memory it announces; readDataPayload
+// takes the rest once the peer has sent that much.
+func (rs *readState) reserve(n, limit int) {
+	if room := cap(rs.msg) - len(rs.msg); n > room {
+		n = max(room, min(n, firstReserve))
+	}
+	rs.grow(n, limit)
 }
 
 // grow extends the message by n bytes within limit. The buffer of a

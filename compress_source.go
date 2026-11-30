@@ -35,8 +35,11 @@ func (s *frameSource) start(h frameHeader) {
 // headers as needed. It reports false after the final frame's payload, or
 // when reading the next frame failed, as s.err then says.
 func (s *frameSource) fill() bool {
+	if s.err != nil {
+		return false
+	}
 	for s.left == 0 {
-		if s.h.fin || s.err != nil {
+		if s.h.fin {
 			return false
 		}
 		h, err := s.next()
@@ -112,6 +115,7 @@ func (s *frameSource) skip() error {
 		s.left -= n
 		if err != nil {
 			s.err = noEOF(err)
+			break
 		}
 	}
 	return s.err

@@ -77,7 +77,7 @@ func (c *Conn) writeLoop() {
 			batch[i] = nil
 		}
 		if err != nil {
-			c.closeNow(err)
+			c.failWrite(err)
 			c.exitWriter()
 			return
 		}

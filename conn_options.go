@@ -39,6 +39,11 @@ type ConnOptions struct {
 	// The wait is suspended while the connection has stopped reading
 	// until Read makes room in the full ReadBuffer budget. Zero or less
 	// means DefaultPongTimeout.
+	// A byte from an unfinished frame also resets the wait. A Pong cannot
+	// be parsed until that frame ends, so requiring a Pong would make the
+	// peer finish it, but could time out a legitimately slow frame. A peer
+	// that answers pings can keep an ordinary connection open indefinitely;
+	// use connection limits and application idle policy to control that.
 	PongTimeout time.Duration
 
 	// ReadBuffer is the read-ahead budget, in bytes. While Reads of small
@@ -58,7 +63,8 @@ type ConnOptions struct {
 	// sides: in Close, for our close frame to be written, for the peer's
 	// close frame, and on the client for the server to close TCP; and in
 	// the handshake the read side completes when the peer closes or
-	// violates the protocol. Zero or less means DefaultCloseTimeout.
+	// violates the protocol. It also bounds how long the connection reads
+	// on after a write failed, for what the peer sent before. Zero or less means DefaultCloseTimeout.
 	CloseTimeout time.Duration
 
 	// DisableLiveness turns pings and the pong timeout off. Pings from the

@@ -1,0 +1,27 @@
+# WebSocket receive allocation strategies
+
+Research date: 2026-11-30. Question: how do other WebSocket libraries avoid allocating a declared frame size before payload bytes arrive, and what does that cost? This is source analysis, not a controlled cross-library benchmark. The nwws baseline is commit `4714a57de340c25e30e96529ab56756c192eedae`.
+
+## Findings
+
+| Library and version | Read path | Header-only large frame | Cost or limitation |
+| --- | --- | --- | --- |
+| [Gorilla v1.5.3](https://github.com/gorilla/websocket/blob/v1.5.3/conn.go) | `NextReader` returns a `messageReader` that reads directly into caller buffers. `ReadMessage` wraps it with `ioutil.ReadAll`. | No message-sized allocation from the header in either path. The frame length is checked before payload reads when `SetReadLimit` is configured. | Large whole-message reads use Go's `io.ReadAll` growth and final copy; the read limit is opt-in (`readLimit` starts at zero). |
+| [Coder v1.8.15](https://github.com/coder/websocket/blob/v1.8.15/read.go) | `Reader` streams bytes through a `limitReader`; `Read` calls `io.ReadAll`. The limit applies after decompression. | No message-sized allocation from the header. | Large whole-message reads grow with received data and copy at completion under Go 1.27. The default message limit is 32 KiB, configurable with `SetReadLimit`. |
+| [Gobwas v1.4.0](https://github.com/gobwas/ws/blob/v1.4.0/wsutil/reader.go) | `wsutil.Reader` streams into caller buffers and has optional `MaxFrameSize`. [`ReadData`](https://github.com/gobwas/ws/blob/v1.4.0/wsutil/helper.go) uses `ioutil.ReadAll`. | These paths avoid a full header-driven allocation. | [`ReadMessage`](https://github.com/gobwas/ws/blob/v1.4.0/wsutil/helper.go) deliberately calls `make([]byte, h.Length)` for a final frame, so that helper shares nwws's header-only allocation risk. `MaxFrameSize` is unset by default. |
+| [ws 8.18.3](https://github.com/websockets/ws/blob/8.18.3/lib/receiver.js) (Node) | The receiver checks declared length against `maxPayload`, then waits until those bytes exist in its input chunk queue. It stores received fragments and [concatenates](https://github.com/websockets/ws/blob/8.18.3/lib/buffer-util.js) at message completion. | No payload-sized allocation solely from a header. | One chunk can be returned without copying; multiple chunks require an output allocation and copy. Input chunks and their metadata occupy memory while incomplete. |
+| [Tungstenite v0.28.0](https://github.com/snapview/tungstenite-rs/blob/v0.28.0/src/protocol/frame/mod.rs) (Rust) | The frame codec checks `max_frame_size` and then reserves the declared length in its receive buffer before reading the frame, in bounded read calls. | The header controls a full-capacity reservation. `reserve` is not the same as Go's zeroed `make`, so physical memory impact may differ. | Avoids buffer growth and repeated copies; defaults include a 16 MiB frame limit and a 64 MiB message limit in [configuration](https://github.com/snapview/tungstenite-rs/blob/v0.28.0/src/protocol/mod.rs). |
+
+Go 1.27's [`io.ReadAll`](https://github.com/golang/go/blob/go1.27.0/src/io/io.go) builds exponentially growing chunks and copies them once into an exact-sized result. That keeps a stalled header cheap, but large completed messages have extra allocation and copying. In contrast, nwws extends its message slice to the declared length immediately in [`readFrameHeader`](../../conn_readstate.go), and its compressed path chooses the initial output capacity from the first frame's declared compressed length in [`inflater.read`](../../compress_read.go). Its [`ReadInto`](../../conn_readinto.go) already offers caller-owned storage for large messages.
+
+## Implication for nwws
+
+No whole-message API can simultaneously guarantee a single allocation sized from an untrusted header and low memory commitment before payload arrival. The libraries choose either streaming/progressive storage, delayed assembly, or accepting header-driven reservation.
+
+A targeted design for nwws is to keep eager allocation for small frames, but for larger frames first read a bounded amount (for example 32–64 KiB) into a small buffer and only then allocate the declared length. This would make a header-only peer cheap and preserve one large allocation and one small prefix copy for normal large frames. It is a mitigation rather than a hard bound: an attacker that supplies the threshold bytes can still hold the full allocation. The same principle should apply to compressed reads, where compressed frame length is especially weak evidence of decompressed size.
+
+For a hard per-connection bound proportional to received bytes, grow progressively or store chunks and assemble at completion. A global budget for in-progress receive buffers can separately bound process memory, but attackers may occupy that budget and deny service. A minimum read rate and connection cap limit exposure without changing the receive path, but do not by themselves prevent a simultaneous allocation spike.
+
+## What remains to measure
+
+Benchmark nwws's current path against the bounded-prefix design at 1 KiB, 64 KiB and 1 MiB; plain and compressed; `Read` and `ReadInto`; loopback and a latency-limited link. Record throughput, allocations, peak live heap and bytes copied. Test a header-only frame and a peer that sends the prefix then stalls, with many concurrent connections. The existing [comparison measurements](../../README.md#status-and-comparison) are useful context but do not isolate this allocation decision.

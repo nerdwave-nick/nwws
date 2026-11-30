@@ -28,15 +28,22 @@ type writeReq struct {
 
 // Write sends a whole message as a single frame. It returns once the
 // message is written to the network, so p may be reused afterwards. Text
-// messages must be valid UTF-8.
+// messages must be valid UTF-8; Write refuses others with an error
+// matching ErrInvalidUTF8.
 //
 // When no other frame is being written or waits to be, Write writes the
 // frame itself. Otherwise it queues the message, and messages queued
 // while a write is in progress go out together in the next one.
 //
+// Write waits while the peer reads nothing, as TCP pushes back. Liveness
+// ends the wait only for a peer that sends nothing either; give ctx a
+// deadline when a peer may stop reading for good.
+//
 // Cancelling ctx withdraws a message that is still queued; the connection
 // stays usable. A message already being written cannot be withdrawn
-// without corrupting the stream, so the connection is closed instead.
+// without corrupting the stream, so the connection is closed instead:
+// this Write returns ctx's error, and every other call on the connection
+// an error matching ErrClosed.
 // Write returns ErrClosed once Close or CloseNow has been called or the
 // peer's close frame has arrived, also when CloseNow cuts a pending write
 // short, and a *[CloseError] with StatusAbnormalClosure if the connection
@@ -45,7 +52,7 @@ func (c *Conn) Write(ctx context.Context, typ MessageType, p []byte) error {
 	switch typ {
 	case MessageText:
 		if !utf8.Valid(p) {
-			return errInvalidUTF8
+			return ErrInvalidUTF8
 		}
 	case MessageBinary:
 	default:
@@ -88,9 +95,11 @@ func (c *Conn) awaitQueued(ctx context.Context, req *writeReq) error {
 }
 
 // abandonWrite closes the connection because the write in progress was
-// cancelled.
+// cancelled. The connection ends with ErrClosed, not with ctx's error:
+// only the cancelled Write reports that, so that other calls never take
+// the connection's end for a timeout of their own.
 func (c *Conn) abandonWrite(ctx context.Context) {
-	c.closeNow(fmt.Errorf("nwws: write abandoned, connection closed: %w", ctx.Err()))
+	c.closeNow(fmt.Errorf("%w: a write was abandoned when its context ended (%v)", ErrClosed, ctx.Err()))
 }
 
 // enqueue queues req for the write goroutine. After a close frame, no
@@ -131,8 +140,10 @@ func (c *Conn) queuePong(payload []byte) {
 	c.signal()
 }
 
-// withdraw removes req from the queue unless the write goroutine has taken
-// it, and reports whether it did.
+// withdraw removes req from the queue, and reports whether it did. A
+// request no longer queued has been taken by the write goroutine, or
+// answered when the write side finished; its result is then in req.done,
+// or will be, and must be received before req goes back to the pool.
 func (c *Conn) withdraw(req *writeReq) bool {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -142,8 +153,8 @@ func (c *Conn) withdraw(req *writeReq) bool {
 	for i, r := range c.queue {
 		if r == req {
 			c.queue = append(c.queue[:i], c.queue[i+1:]...)
-			break
+			return true
 		}
 	}
-	return true
+	return false
 }

@@ -12,7 +12,7 @@ go get github.com/nerdwave-nick/nwws
 
 ## Status and comparison
 
-nwws is young. It is at v0.2.2, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
+nwws is young. It is at v0.3.0, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
 
 So far it has been compared with [coder/websocket](https://github.com/coder/websocket) v1.8.15, [gorilla/websocket](https://github.com/gorilla/websocket) v1.5.3 and [gobwas/ws](https://github.com/gobwas/ws) v1.4.0, in October and November 2026. Other Go implementations have not been compared, including:
 - [gws](https://github.com/lxzan/gws);
@@ -25,7 +25,7 @@ Nothing here claims nwws is better than those.
 
 | Library | Plain, 301 cases per side | permessage-deflate, 216 cases per side |
 | --- | --- | --- |
-| nwws v0.2.2 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
+| nwws v0.3.0 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
 | coder/websocket v1.8.15 | 222 OK, 76 FAILED, 3 INFORMATIONAL / the same | 180 OK, 36 UNIMPLEMENTED / 144 OK, 72 UNIMPLEMENTED |
 | gorilla/websocket v1.5.3 | 223 OK, 75 FAILED, 3 INFORMATIONAL / the same | 216 OK / 36 OK, 108 FAILED, 72 UNIMPLEMENTED |
 | gobwas/ws v1.4.0 (wsutil helpers) | 298 OK, 3 INFORMATIONAL / the same | 144 OK, 72 UNIMPLEMENTED / the same |
@@ -156,11 +156,12 @@ these numbers.
   the memory used to read it. The default is `DefaultReadLimit` (1 MiB).
 - **Protocol violations** close the connection with the matching code:
   1009 for a message over the read limit, 1007 for invalid UTF-8 in text,
-  and 1002 for anything else. `Read` reports a violation in order, after
-  the messages received before it, so replies to those go out before the
-  close frame. If `Read` is not called within the close timeout, the
-  connection is failed anyway. Text is checked for UTF-8 as its bytes
-  arrive.
+  and 1002 for anything else. `Read` reports a violation with an error
+  that matches `ErrMessageTooBig` or `ErrInvalidUTF8` for the first two,
+  in order, after the messages received before it, so replies to those go
+  out before the close frame. If `Read` is not called within the close
+  timeout, the connection is failed anyway. Text is checked for UTF-8 as
+  its bytes arrive.
 - **Close codes.** A close frame may carry 1000–1003, 1007–1014 or
   3000–4999. Codes 4000–4999 are for applications. Any other code from a
   peer is answered with 1002.
@@ -261,8 +262,13 @@ func main() {
   the request's `Host` (403). Hosts compare case-insensitively, and a
   missing port is the default port of the origin's scheme: 80 for
   `http`/`ws`, 443 for `https`/`wss`. So `https://a` matches `Host: a:443`,
-  but `https://a:8443` does not match `Host: a`. Set
-  `AcceptOptions.CheckOrigin` to decide yourself.
+  but `https://a:8443` does not match `Host: a`. An `http` origin is
+  rejected for a request that arrived over TLS, or that a TLS-terminating
+  proxy marks with `X-Forwarded-Proto: https` or `Forwarded: proto=https`:
+  a page served without TLS is another origin, which anyone on the path
+  can change. Behind a proxy that sets neither header, `https` and `http`
+  origins on the same host both pass. Set `AcceptOptions.CheckOrigin` to
+  decide yourself.
 
 ```go
 c, _, err := nwws.Dial(ctx, "ws://vox-caster/feed", &nwws.DialOptions{
@@ -314,6 +320,18 @@ on both sides.
 - **Turning it off.** Set `DisableLiveness`. The connection then sends no
   pings, but still answers the peer's.
 
+Liveness detects silence, not whether a connection is useful to the
+application. Any received byte resets the pong timeout, including a byte
+from a frame that never finishes. The peer cannot send a parseable Pong until
+it finishes that frame: control frames can appear between fragments of a
+message, but not inside a frame ([RFC 6455 §5.4](https://www.rfc-editor.org/rfc/rfc6455.html#section-5.4)).
+Requiring a matching Pong or a minimum amount of received data would make
+holding an incomplete frame's buffer cost more bandwidth. A strict Pong
+requirement could also disconnect a legitimate peer sending one large frame
+slowly. No liveness rule prevents a peer that answers pings from keeping an
+ordinary connection open; use connection limits and application idle policy
+for that case.
+
 ```go
 c, _, err := nwws.Dial(ctx, "wss://example.com/feed", &nwws.DialOptions{
 	ConnOptions: nwws.ConnOptions{
@@ -343,7 +361,11 @@ included.
   reads them itself. Queued frames are written by a goroutine that runs
   only while there are any. Liveness runs on a timer, which is a goroutine
   only while it fires, so the pong timeout also ends a connection whose
-  writes a peer that reads nothing blocks.
+  writes a silent peer blocks. A peer that reads nothing but keeps
+  sending, pings included, shows it is alive: it is pushing back, as an
+  nwws peer does whose application has stopped calling `Read`, and a
+  `Write` waits for it. Give `Write` a ctx with a deadline when a peer
+  may stop reading for good.
 - **Measured.** `TestIdleConnectionCost` accepts 1000 connections over
   loopback from a client in another process, with liveness on both sides.
   It requires at most 16 KB of heap and 1 goroutine per server
@@ -439,7 +461,7 @@ linux/amd64, loopback TCP, binary messages):
 
 | | 300 B | 64 KiB | 1 MiB |
 | --- | --- | --- | --- |
-| `Read` | 1 alloc, 320 B | 1 alloc, 64 KiB | 1 alloc, 1 MiB |
+| `Read` | 1 alloc, 320 B | 1 alloc, 64 KiB | 2 allocs, 1.06 MiB |
 | `ReadInto` | **0** allocs, 1 B | **0** allocs, 10 B | **0** allocs, 1.7 KB |
 | `Read`, compressed | 2 allocs, 516 B | 8 allocs, 192 KB | 18 allocs, 2.7 MB |
 | `ReadInto`, compressed | 1 alloc, 2 B | 5 allocs, 522 B | 13 allocs, 94 KB |
@@ -449,6 +471,13 @@ linux/amd64, loopback TCP, binary messages):
   up to one read-ahead budget of messages takes new memory. With several
   Ps, `sync.Pool` may need one buffer more per P before it serves every
   message.
+- A frame larger than 64 KiB that needs new memory gets 64 KiB at its
+  header and the rest once the peer has sent those, so that a header
+  alone cannot make the connection hold a read limit's worth of memory.
+  That costs `Read` one more allocation and a 64 KiB copy per 1 MiB
+  message: about 7 % on whole 1 MiB reads in the comparison harness,
+  measured interleaved on an Intel laptop. `ReadInto` into a buffer large
+  enough is not affected.
 - Compressed messages are text, compressed at level 1 without context
   takeover. What remains is allocated inside `compress/flate`, mostly
   Huffman tables for each block.
@@ -547,6 +576,15 @@ opts := &nwws.AcceptOptions{
 	ConnOptions: nwws.ConnOptions{Compression: &nwws.CompressionOptions{}},
 }
 ```
+
+**Security:** Compression can expose information through message lengths if
+an attacker can influence the plaintext and observe lengths on a stream that
+also carries secrets. With context takeover, compression history carries
+across messages. If a connection sends secrets alongside data an attacker can
+influence, leave compression off for that connection. Setting
+`ServerNoContextTakeover` or `ClientNoContextTakeover` limits history shared
+between messages in that direction, but does not remove length leakage within
+a single message. See [RFC 7692 §8](https://www.rfc-editor.org/rfc/rfc7692.html#section-8).
 
 | `CompressionOptions` field | Effect |
 | --- | --- |

@@ -11,12 +11,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -354,4 +356,115 @@ func TestDialMutualTLS(t *testing.T) {
 			t.Fatal("dial succeeded without a client certificate")
 		}
 	})
+}
+
+// streamServer answers one handshake with head, then writes chunk over
+// and over until the client stops reading or 64 MiB are out. It returns
+// the URL and the number of bytes written so far.
+func streamServer(t *testing.T, head, chunk string) (string, *atomic.Int64) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeQuietly(t, ln)
+	var written atomic.Int64
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		_, _ = io.WriteString(c, head)
+		for written.Load() < 64<<20 {
+			_ = c.SetWriteDeadline(time.Now().Add(testTimeout))
+			n, err := io.WriteString(c, chunk)
+			written.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return "ws://" + ln.Addr().String(), &written
+}
+
+// A server that sends an endless response header is cut off once the
+// response passes maxResponseSize, instead of growing the client's
+// memory until the server stops.
+func TestDialResponseSizeLimit(t *testing.T) {
+	url, written := streamServer(t, "HTTP/1.1 101 Switching Protocols\r\nX-Endless: ", strings.Repeat("a", 32<<10))
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	_, _, err := Dial(ctx, url, nil)
+	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Dial = %v, want an error before the deadline", err)
+	}
+	if !errors.Is(err, ErrBadHandshake) {
+		t.Errorf("Dial = %v, want ErrBadHandshake", err)
+	}
+	// What the server got out is the limit plus the sockets' buffers.
+	if n := written.Load(); n >= 32<<20 {
+		t.Errorf("the client read %d bytes of the response", n)
+	}
+}
+
+// A refused handshake whose body never ends returns at once, with the
+// start of the body kept, instead of reading the body to its end.
+func TestDialRejectionEndlessBody(t *testing.T) {
+	chunk := fmt.Sprintf("%x\r\n%s\r\n", 32<<10, strings.Repeat("b", 32<<10))
+	url, written := streamServer(t, "HTTP/1.1 403 Forbidden\r\nTransfer-Encoding: chunked\r\n\r\n", chunk)
+	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
+	defer cancel()
+	start := time.Now()
+	_, resp, err := Dial(ctx, url, nil)
+	if !errors.Is(err, ErrBadHandshake) {
+		t.Fatalf("Dial = %v after %v, want ErrBadHandshake", err, time.Since(start))
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if len(body) != maxRejectionBody {
+		t.Errorf("kept %d bytes of the body, want %d", len(body), maxRejectionBody)
+	}
+	if n := written.Load(); n >= 32<<20 {
+		t.Errorf("the client read %d bytes of the body", n)
+	}
+}
+
+// DialOptions.Header cannot replace or add to the handshake's own
+// headers, whatever the case of their keys.
+func TestDialHeaderIgnoresHandshakeHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	url := rawServer(t, func(r *http.Request) string {
+		got <- r.Header
+		return response(r, "")
+	})
+	h := http.Header{
+		"Origin":                 {"https://ok.example"},
+		"Sec-Websocket-Foo":      {"x"},
+		"sec-websocket-protocol": {"evil"},
+		"sec-websocket-version":  {"8"},
+		"connection":             {"close"},
+	}
+	c, _, err := Dial(t.Context(), url, &DialOptions{Header: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.CloseNow() }()
+	rh := <-got
+	if v := rh.Values("Sec-WebSocket-Version"); len(v) != 1 || v[0] != "13" {
+		t.Errorf("Sec-WebSocket-Version = %q", v)
+	}
+	for _, k := range []string{"Sec-Websocket-Foo", "Sec-WebSocket-Protocol"} {
+		if v := rh.Values(k); len(v) != 0 {
+			t.Errorf("%s = %q, want none", k, v)
+		}
+	}
+	if v := rh.Values("Connection"); len(v) != 1 || v[0] != "Upgrade" {
+		t.Errorf("Connection = %q", v)
+	}
+	if rh.Get("Origin") != "https://ok.example" {
+		t.Errorf("Origin = %q", rh.Get("Origin"))
+	}
 }

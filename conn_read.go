@@ -10,8 +10,16 @@ import (
 )
 
 var (
-	errMessageTooLarge = errors.New("nwws: message exceeds the read limit")
-	errInvalidUTF8     = errors.New("nwws: text is not valid UTF-8")
+	// ErrMessageTooBig is matched by the error of a connection failed
+	// because the peer sent a message beyond the read limit, closed with
+	// StatusMessageTooBig (1009).
+	ErrMessageTooBig = errors.New("nwws: message exceeds the read limit")
+
+	// ErrInvalidUTF8 is matched by the error of a connection failed
+	// because the peer sent text that is not valid UTF-8, closed with
+	// StatusInvalidFramePayloadData (1007), and by the error of a Write
+	// or Close refused for text that is not.
+	ErrInvalidUTF8 = errors.New("nwws: text is not valid UTF-8")
 )
 
 // message is a complete data message, or a violation by the peer that
@@ -57,11 +65,16 @@ func protocolErrorf(code StatusCode, format string, args ...any) *protocolError 
 // peer's close code and reason, a *CloseError with StatusAbnormalClosure
 // when the connection was lost without a close frame, ErrClosed after
 // [Conn.CloseNow], or another error when this side failed the connection.
+// When a write fails because the connection is lost, Read still returns
+// what the peer sent before, and then why the connection ended, which the
+// peer's close frame says if it sent one.
 //
-// A protocol violation by the peer is reported in order, after the
-// messages received before it, and its close frame is queued before Read
-// returns, so it follows what the application wrote in reply to those
-// messages. If Read is not called within the close timeout, the connection
+// A protocol violation by the peer is reported with an error that names
+// it; it matches ErrMessageTooBig for a message beyond the read limit and
+// ErrInvalidUTF8 for text that is not UTF-8. It is reported in order,
+// after the messages received before it, and its close frame is queued
+// before Read returns, so it follows what the application wrote in reply
+// to those messages. If Read is not called within the close timeout, the connection
 // is failed anyway.
 func (c *Conn) Read(ctx context.Context) (MessageType, []byte, error) {
 	m, err := c.nextData(ctx, nil, false)
@@ -181,7 +194,7 @@ func frameReadError(err error) error {
 	var fe frameError
 	switch {
 	case errors.Is(err, errFrameTooLarge):
-		return &protocolError{code: StatusMessageTooBig, err: err}
+		return &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w: %w", ErrMessageTooBig, err)}
 	case errors.As(err, &fe):
 		return &protocolError{code: StatusProtocolError, err: err}
 	}
@@ -252,6 +265,7 @@ func (c *Conn) awaitCloseSent() bool {
 	case <-c.closeSent:
 		return true
 	case <-c.closed:
+	case <-c.wfailed: // our close frame will not be written
 	case <-t.C:
 	}
 	return false

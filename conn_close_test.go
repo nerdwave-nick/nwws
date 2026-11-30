@@ -3,6 +3,7 @@ package nwws
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -256,5 +257,31 @@ func TestCloseUnblocksRead(t *testing.T) {
 	assertCloseError(t, waitErr(t, readErr), StatusNormalClosure, "")
 	if err := waitErr(t, done); err != nil {
 		t.Fatalf("Close = %v", err)
+	}
+}
+
+// CloseTimeout bounds each wait of the closing handshake, not their sum:
+// a close frame that waits behind a slow write, and a peer that answers
+// it as late again, both within the timeout, close cleanly.
+func TestCloseTimeoutPerStep(t *testing.T) {
+	const timeout, step = 400 * time.Millisecond, 250 * time.Millisecond
+	mine, theirs := net.Pipe()
+	defer func() { _ = theirs.Close() }()
+	cfg := testConfig()
+	cfg.closeTimeout = timeout
+	c := newConn(mine, true, "", cfg)
+	defer func() { _ = c.CloseNow() }()
+	peer := newRawPeer(t, theirs, false)
+	go func() { _ = c.Write(context.Background(), MessageBinary, make([]byte, 1000)) }()
+	time.Sleep(20 * time.Millisecond) // the write is in progress
+	res := make(chan error, 1)
+	go func() { res <- c.Close(StatusNormalClosure, "") }()
+	time.Sleep(step) // our close frame waits for the peer to read
+	peer.recv()      // the data message
+	peer.expectClose(StatusNormalClosure)
+	time.Sleep(step) // the peer answers late
+	go peer.send(true, opClose, closePayload(StatusNormalClosure, ""))
+	if err := <-res; err != nil {
+		t.Fatalf("Close = %v, want nil", err)
 	}
 }

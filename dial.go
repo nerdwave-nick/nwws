@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -59,6 +60,11 @@ type DialOptions struct {
 
 // maxRejectionBody bounds how much of a non-101 response body is kept.
 const maxRejectionBody = 1024
+
+// maxResponseSize bounds the bytes the client reads of the server's
+// handshake response: its header and, on a refusal, the part of the body
+// that is kept.
+const maxResponseSize = 1 << 20
 
 // dialHandshake connects to a ws or wss URL and performs the client side of
 // the opening handshake. Cancelling ctx aborts the dial, the TLS handshake
@@ -147,9 +153,16 @@ func clientHandshake(ctx context.Context, conn net.Conn, u *url.URL, useTLS bool
 	if err := req.Write(c); err != nil {
 		return nil, nil, fmt.Errorf("nwws: write handshake request: %w", err)
 	}
-	br := bufio.NewReader(c)
+	// The response is read through a limit, so that a server cannot grow
+	// the client's memory with an endless header. Once it is read, the
+	// connection is read directly, after what br holds.
+	lr := &io.LimitedReader{R: c, N: maxResponseSize}
+	br := bufio.NewReader(lr)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
+		if lr.N == 0 {
+			return nil, nil, handshakeErrorf("response header larger than %d bytes", maxResponseSize)
+		}
 		return nil, nil, fmt.Errorf("nwws: read handshake response: %w", err)
 	}
 	if err := checkResponse(resp, key, opts); err != nil {
@@ -199,8 +212,13 @@ func (o *DialOptions) request(u *url.URL, key, extensionOffer string) *http.Requ
 	if v := h.Get("Host"); v != "" {
 		host = v
 	}
-	h.Del("Sec-WebSocket-Protocol")
-	h.Del("Sec-WebSocket-Extensions")
+	for k := range h {
+		// Keys may be in any case; they are written as they are.
+		switch ck := textproto.CanonicalMIMEHeaderKey(k); {
+		case ck == "Upgrade", ck == "Connection", strings.HasPrefix(ck, "Sec-Websocket-"):
+			delete(h, k)
+		}
+	}
 	h.Set("Upgrade", "websocket")
 	h.Set("Connection", "Upgrade")
 	h.Set("Sec-WebSocket-Key", key)
@@ -252,9 +270,10 @@ func checkResponse(resp *http.Response, key string, opts *DialOptions) error {
 }
 
 // keepBody replaces resp.Body with up to maxRejectionBody bytes of it, read
-// while the connection is still open.
+// while the connection is still open. The rest is left unread: closing the
+// body would read it to its end, which a server can put off for ever. The
+// connection is closed instead.
 func keepBody(resp *http.Response) {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxRejectionBody))
-	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 }

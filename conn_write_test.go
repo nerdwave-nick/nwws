@@ -204,8 +204,11 @@ func TestWriteCancelledInFlight(t *testing.T) {
 	case <-time.After(testTimeout):
 		t.Fatal("connection not closed")
 	}
-	if _, _, err := readMsg(t, c); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Read on an aborted connection = %v, want the abandoned write's Canceled", err)
+	// Later calls report a closed connection, not the abandoned Write's
+	// cancellation: a loop that retries on its own timeouts must not
+	// mistake the connection's end for one.
+	if _, _, err := readMsg(t, c); !errors.Is(err, ErrClosed) || errors.Is(err, context.Canceled) {
+		t.Fatalf("Read on an aborted connection = %v, want ErrClosed", err)
 	}
 	if err := c.Write(t.Context(), MessageBinary, nil); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Write on an aborted connection = %v, want ErrClosed", err)

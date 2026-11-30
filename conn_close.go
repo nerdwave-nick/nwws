@@ -117,7 +117,7 @@ func parseClose(p []byte) error {
 		return protocolErrorf(StatusProtocolError, "invalid close code %d", int(code))
 	}
 	if !utf8.Valid(p[2:]) {
-		return &protocolError{code: StatusInvalidFramePayloadData, err: fmt.Errorf("close reason: %w", errInvalidUTF8)}
+		return &protocolError{code: StatusInvalidFramePayloadData, err: fmt.Errorf("close reason: %w", ErrInvalidUTF8)}
 	}
 	return &CloseError{Code: code, Reason: string(p[2:])}
 }
@@ -142,7 +142,7 @@ func (c *Conn) Close(code StatusCode, reason string) error {
 	case len(reason) > maxCloseReason:
 		return fmt.Errorf("nwws: close reason of %d bytes exceeds %d", len(reason), maxCloseReason)
 	case !utf8.ValidString(reason):
-		return fmt.Errorf("nwws: close reason: %w", errInvalidUTF8)
+		return fmt.Errorf("nwws: close reason: %w", ErrInvalidUTF8)
 	}
 	req, err := c.queueClose(closePayload(code, reason))
 	if err != nil {
@@ -162,6 +162,7 @@ func (c *Conn) Close(code StatusCode, reason string) error {
 	case <-timeout.C:
 		return errors.New("nwws: timed out sending the close frame")
 	}
+	timeout.Reset(c.cfg.closeTimeout)
 	select {
 	case <-c.closeRcvd:
 	case <-c.readDone:
@@ -175,6 +176,7 @@ func (c *Conn) Close(code StatusCode, reason string) error {
 	}
 	// The read side finishes the handshake; on the client it waits
 	// for the server to close TCP (RFC 6455 §7.1.1).
+	timeout.Reset(c.cfg.closeTimeout)
 	select {
 	case <-c.readDone:
 	case <-timeout.C:
