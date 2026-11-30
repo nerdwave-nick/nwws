@@ -83,7 +83,7 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 		case len(msg) < cap(msg):
 			msg = msg[:len(msg)+n]
 		case int64(len(msg)) == limit:
-			return nil, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes once decompressed", errMessageTooLarge, limit)}
+			return nil, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes once decompressed", ErrMessageTooBig, limit)}
 		default:
 			// Grow to the first frame's length at least: the message has
 			// shown it needs more than the first guess.
@@ -92,7 +92,7 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 			msg[l] = probe[0]
 		}
 		if text && !v.valid(msg, false) {
-			return nil, &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+			return nil, &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 		}
 		if err != nil {
 			if err = d.end(err); err != nil {
@@ -102,7 +102,7 @@ func (d *inflater) read(h frameHeader, text bool, limit int64, pool bool) ([]byt
 		}
 	}
 	if text && !v.valid(msg, true) {
-		return nil, &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+		return nil, &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 	}
 	if d.takeover {
 		d.keep(msg)

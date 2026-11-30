@@ -117,7 +117,7 @@ func parseClose(p []byte) error {
 		return protocolErrorf(StatusProtocolError, "invalid close code %d", int(code))
 	}
 	if !utf8.Valid(p[2:]) {
-		return &protocolError{code: StatusInvalidFramePayloadData, err: fmt.Errorf("close reason: %w", errInvalidUTF8)}
+		return &protocolError{code: StatusInvalidFramePayloadData, err: fmt.Errorf("close reason: %w", ErrInvalidUTF8)}
 	}
 	return &CloseError{Code: code, Reason: string(p[2:])}
 }
@@ -142,7 +142,7 @@ func (c *Conn) Close(code StatusCode, reason string) error {
 	case len(reason) > maxCloseReason:
 		return fmt.Errorf("nwws: close reason of %d bytes exceeds %d", len(reason), maxCloseReason)
 	case !utf8.ValidString(reason):
-		return fmt.Errorf("nwws: close reason: %w", errInvalidUTF8)
+		return fmt.Errorf("nwws: close reason: %w", ErrInvalidUTF8)
 	}
 	req, err := c.queueClose(closePayload(code, reason))
 	if err != nil {

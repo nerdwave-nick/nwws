@@ -156,11 +156,12 @@ these numbers.
   the memory used to read it. The default is `DefaultReadLimit` (1 MiB).
 - **Protocol violations** close the connection with the matching code:
   1009 for a message over the read limit, 1007 for invalid UTF-8 in text,
-  and 1002 for anything else. `Read` reports a violation in order, after
-  the messages received before it, so replies to those go out before the
-  close frame. If `Read` is not called within the close timeout, the
-  connection is failed anyway. Text is checked for UTF-8 as its bytes
-  arrive.
+  and 1002 for anything else. `Read` reports a violation with an error
+  that matches `ErrMessageTooBig` or `ErrInvalidUTF8` for the first two,
+  in order, after the messages received before it, so replies to those go
+  out before the close frame. If `Read` is not called within the close
+  timeout, the connection is failed anyway. Text is checked for UTF-8 as
+  its bytes arrive.
 - **Close codes.** A close frame may carry 1000–1003, 1007–1014 or
   3000–4999. Codes 4000–4999 are for applications. Any other code from a
   peer is answered with 1002.

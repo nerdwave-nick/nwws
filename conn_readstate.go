@@ -129,7 +129,7 @@ func (c *Conn) readFrameHeader() (h frameHeader, compressed bool, err error) {
 	case h.rsv&rsv1Bit != 0:
 		return h, true, nil
 	case h.length > room:
-		return h, false, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes", errMessageTooLarge, limit)}
+		return h, false, &protocolError{code: StatusMessageTooBig, err: fmt.Errorf("%w of %d bytes", ErrMessageTooBig, limit)}
 	default:
 		if !rs.inMsg {
 			rs.typ, rs.inMsg, rs.text, rs.pool = h.opcode, true, utf8Validator{}, c.pooling.Load()
@@ -176,7 +176,7 @@ func (c *Conn) readDataPayload() error {
 		}
 		err := c.readChunk(payload, text)
 		if text && !rs.text.valid(rs.msg[:start+int(rs.off)], false) {
-			return &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+			return &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 		}
 		if err != nil {
 			return err
@@ -184,7 +184,7 @@ func (c *Conn) readDataPayload() error {
 	}
 	rs.inFrame = false
 	if text && !rs.text.valid(rs.msg, rs.h.fin) {
-		return &protocolError{code: StatusInvalidFramePayloadData, err: errInvalidUTF8}
+		return &protocolError{code: StatusInvalidFramePayloadData, err: ErrInvalidUTF8}
 	}
 	if !text && rs.h.masked {
 		maskBytes(rs.h.key, 0, payload)

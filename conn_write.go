@@ -28,7 +28,8 @@ type writeReq struct {
 
 // Write sends a whole message as a single frame. It returns once the
 // message is written to the network, so p may be reused afterwards. Text
-// messages must be valid UTF-8.
+// messages must be valid UTF-8; Write refuses others with an error
+// matching ErrInvalidUTF8.
 //
 // When no other frame is being written or waits to be, Write writes the
 // frame itself. Otherwise it queues the message, and messages queued
@@ -51,7 +52,7 @@ func (c *Conn) Write(ctx context.Context, typ MessageType, p []byte) error {
 	switch typ {
 	case MessageText:
 		if !utf8.Valid(p) {
-			return errInvalidUTF8
+			return ErrInvalidUTF8
 		}
 	case MessageBinary:
 	default:
