@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -211,8 +212,13 @@ func (o *DialOptions) request(u *url.URL, key, extensionOffer string) *http.Requ
 	if v := h.Get("Host"); v != "" {
 		host = v
 	}
-	h.Del("Sec-WebSocket-Protocol")
-	h.Del("Sec-WebSocket-Extensions")
+	for k := range h {
+		// Keys may be in any case; they are written as they are.
+		switch ck := textproto.CanonicalMIMEHeaderKey(k); {
+		case ck == "Upgrade", ck == "Connection", strings.HasPrefix(ck, "Sec-Websocket-"):
+			delete(h, k)
+		}
+	}
 	h.Set("Upgrade", "websocket")
 	h.Set("Connection", "Upgrade")
 	h.Set("Sec-WebSocket-Key", key)

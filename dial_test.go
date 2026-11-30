@@ -431,3 +431,40 @@ func TestDialRejectionEndlessBody(t *testing.T) {
 		t.Errorf("the client read %d bytes of the body", n)
 	}
 }
+
+// DialOptions.Header cannot replace or add to the handshake's own
+// headers, whatever the case of their keys.
+func TestDialHeaderIgnoresHandshakeHeaders(t *testing.T) {
+	got := make(chan http.Header, 1)
+	url := rawServer(t, func(r *http.Request) string {
+		got <- r.Header
+		return response(r, "")
+	})
+	h := http.Header{
+		"Origin":                 {"https://ok.example"},
+		"Sec-Websocket-Foo":      {"x"},
+		"sec-websocket-protocol": {"evil"},
+		"sec-websocket-version":  {"8"},
+		"connection":             {"close"},
+	}
+	c, _, err := Dial(t.Context(), url, &DialOptions{Header: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.CloseNow() }()
+	rh := <-got
+	if v := rh.Values("Sec-WebSocket-Version"); len(v) != 1 || v[0] != "13" {
+		t.Errorf("Sec-WebSocket-Version = %q", v)
+	}
+	for _, k := range []string{"Sec-Websocket-Foo", "Sec-WebSocket-Protocol"} {
+		if v := rh.Values(k); len(v) != 0 {
+			t.Errorf("%s = %q, want none", k, v)
+		}
+	}
+	if v := rh.Values("Connection"); len(v) != 1 || v[0] != "Upgrade" {
+		t.Errorf("Connection = %q", v)
+	}
+	if rh.Get("Origin") != "https://ok.example" {
+		t.Errorf("Origin = %q", rh.Get("Origin"))
+	}
+}
