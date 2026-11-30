@@ -34,6 +34,10 @@ type writeReq struct {
 // frame itself. Otherwise it queues the message, and messages queued
 // while a write is in progress go out together in the next one.
 //
+// Write waits while the peer reads nothing, as TCP pushes back. Liveness
+// ends the wait only for a peer that sends nothing either; give ctx a
+// deadline when a peer may stop reading for good.
+//
 // Cancelling ctx withdraws a message that is still queued; the connection
 // stays usable. A message already being written cannot be withdrawn
 // without corrupting the stream, so the connection is closed instead.

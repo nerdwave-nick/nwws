@@ -343,7 +343,11 @@ included.
   reads them itself. Queued frames are written by a goroutine that runs
   only while there are any. Liveness runs on a timer, which is a goroutine
   only while it fires, so the pong timeout also ends a connection whose
-  writes a peer that reads nothing blocks.
+  writes a silent peer blocks. A peer that reads nothing but keeps
+  sending, pings included, shows it is alive: it is pushing back, as an
+  nwws peer does whose application has stopped calling `Read`, and a
+  `Write` waits for it. Give `Write` a ctx with a deadline when a peer
+  may stop reading for good.
 - **Measured.** `TestIdleConnectionCost` accepts 1000 connections over
   loopback from a client in another process, with liveness on both sides.
   It requires at most 16 KB of heap and 1 goroutine per server
