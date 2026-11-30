@@ -1,3 +1,4 @@
 go test fuzz v1
 byte('\b')
 []byte("7\x17709X2110000\xb6\xf6Z012\xa42!19%1y\"A072*Bb%91|\xd5(\xea")
+byte('\x02')

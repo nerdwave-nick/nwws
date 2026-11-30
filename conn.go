@@ -169,6 +169,7 @@ func newConn(nc net.Conn, server bool, subprotocol string, cfg connConfig) *Conn
 	c.live = newLiveness(c)
 	c.br = bufio.NewReader(c.live.reader(nc))
 	c.fr = frameReader{r: c.br, server: server}
+	c.rs.policy = cfg.readMemory
 	c.fw = frameWriter{server: server} // writes to wbuf; see takeWriteBuffer
 	c.initCompression()
 	c.direct = c.inflate == nil && nc.SetReadDeadline(time.Time{}) == nil

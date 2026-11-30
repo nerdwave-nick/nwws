@@ -23,15 +23,16 @@ import (
 // limit of 700 bytes, 16 a read-ahead budget of 100 bytes, 32 the peer
 // waits mode>>6 ms before it disconnects, 64 ReadInto starts with a
 // 32-byte buffer. The input's bytes are a program of frames; see gen.
+// policy, modulo 3, is the read memory policy.
 func FuzzConnStream(f *testing.F) {
-	f.Add(byte(0), []byte{0x00, 5, 'h', 'e', 'l', 'l', 'o'})
-	f.Add(byte(1), []byte{0x02, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
-	f.Add(byte(2), []byte{0x03, 4, 'p', 'i', 'n', 'g', 0x00, 2, 'h', 'i', 0x05, 0, 0, 3, 'b', 'y', 'e'})
-	f.Add(byte(4), []byte{0x40, 200, 'a', 'b', 'c', 0x41, 255, 0x10, 0x00, 1, 2, 3})
-	f.Add(byte(7), []byte{0x07, 2, 9, 0x02, 3, 'x', 'y', 'z'})
-	f.Add(byte(3), []byte{0x06, 0x81, 3, 'a', 'b', 'c', 0x06, 0x09, 0})
-	f.Fuzz(func(t *testing.T, mode byte, data []byte) {
-		runStream(t, mode, data)
+	f.Add(byte(0), []byte{0x00, 5, 'h', 'e', 'l', 'l', 'o'}, byte(0))
+	f.Add(byte(1), []byte{0x02, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, byte(1))
+	f.Add(byte(2), []byte{0x03, 4, 'p', 'i', 'n', 'g', 0x00, 2, 'h', 'i', 0x05, 0, 0, 3, 'b', 'y', 'e'}, byte(2))
+	f.Add(byte(4), []byte{0x40, 200, 'a', 'b', 'c', 0x41, 255, 0x10, 0x00, 1, 2, 3}, byte(1))
+	f.Add(byte(7), []byte{0x07, 2, 9, 0x02, 3, 'x', 'y', 'z'}, byte(1))
+	f.Add(byte(3), []byte{0x06, 0x81, 3, 'a', 'b', 'c', 0x06, 0x09, 0}, byte(0))
+	f.Fuzz(func(t *testing.T, mode byte, data []byte, policy byte) {
+		runStream(t, mode, data, ReadMemoryPolicy(policy%3))
 	})
 }
 
@@ -261,10 +262,10 @@ func (g *streamGen) gen() {
 	}
 }
 
-func runStream(t *testing.T, mode byte, data []byte) {
+func runStream(t *testing.T, mode byte, data []byte, policy ReadMemoryPolicy) {
 	server := mode&1 == 0
 	g := &streamGen{d: data, server: server, limit: DefaultReadLimit, deflate: mode&2 != 0}
-	cfg := (&ConnOptions{DisableLiveness: true, CloseTimeout: 200 * time.Millisecond}).config()
+	cfg := (&ConnOptions{DisableLiveness: true, CloseTimeout: 200 * time.Millisecond, ReadMemory: policy}).config()
 	if mode&8 != 0 {
 		g.limit = 700
 		cfg.readLimit = 700

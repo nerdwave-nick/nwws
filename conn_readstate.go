@@ -6,8 +6,9 @@ import (
 	"math"
 )
 
-// firstReserve is the most new memory a frame header makes the connection
-// take for the frame's payload before any of it arrives. Once the peer has
+// firstReserve is, with ReadMemoryPrefix, the most new memory a frame
+// header makes the connection take for the frame's payload before any of
+// it arrives. Once the peer has
 // sent that much of the frame, the rest of it is reserved in one go. So a
 // header alone holds firstReserve bytes instead of a read limit's worth,
 // and the rest takes at most about limit/firstReserve times what the peer
@@ -35,6 +36,8 @@ type readState struct {
 	// userBuf is the buffer of the ReadInto holding the role, for the
 	// next message it starts.
 	userBuf []byte
+	// policy is how the message takes memory for the frames' payload.
+	policy ReadMemoryPolicy
 
 	// The frame being read, once its header is read.
 	h       frameHeader
@@ -60,7 +63,7 @@ func (c *Conn) readOne() (message, bool, error) {
 			// The first frame of a compressed message (RFC 7692 §6.1),
 			// which is decompressed whole as its frames arrive. Only
 			// the read goroutine reads compressed connections.
-			msg, err := c.inflate.read(h, h.opcode == opText, c.cfg.readLimit, c.pooling.Load())
+			msg, err := c.inflate.read(h, h.opcode == opText, c.cfg.readLimit, c.pooling.Load(), c.cfg.readMemory)
 			if err != nil {
 				return message{}, false, err
 			}
@@ -170,9 +173,9 @@ func (c *Conn) readDataPayload() error {
 	text := rs.typ == opText
 	for rs.off < rs.h.length {
 		if int(rs.off) == len(payload) {
-			// The peer has sent what reserve took at first: the frame
-			// is real, so the rest of it gets its memory now.
-			rs.grow(int(rs.h.length-rs.off), int(c.cfg.readLimit))
+			// The peer has filled what reserve took: more of the frame
+			// gets memory now.
+			rs.more(int(rs.h.length-rs.off), int(c.cfg.readLimit))
 			payload = rs.msg[start:]
 		}
 		err := c.readChunk(payload, text)
@@ -210,16 +213,33 @@ func (c *Conn) readChunk(payload []byte, unmask bool) error {
 	return nil
 }
 
-// reserve extends the message by the n bytes of a frame's payload, within
-// limit, as far as the buffer has room for them. Beyond that it takes at
-// most firstReserve bytes of new memory, so that a frame header alone
-// cannot make the connection hold the memory it announces; readDataPayload
-// takes the rest once the peer has sent that much.
+// reserve extends the message for the n bytes of a frame's payload when
+// its header arrives, within limit, as far as the buffer has room for
+// them. Beyond that, the policy decides: ReadMemoryEager takes all n,
+// ReadMemoryPrefix at most firstReserve, and ReadMemoryGrow at most
+// growFirst or the message's length so far, whichever is more.
+// readDataPayload calls more for the rest as the payload arrives.
 func (rs *readState) reserve(n, limit int) {
 	if room := cap(rs.msg) - len(rs.msg); n > room {
-		n = max(room, min(n, firstReserve))
+		switch rs.policy {
+		case ReadMemoryPrefix:
+			n = max(room, min(n, firstReserve))
+		case ReadMemoryGrow:
+			n = max(room, min(n, max(growFirst, len(rs.msg))))
+		}
 	}
 	rs.grow(n, limit)
+}
+
+// more extends the message for rest bytes of the current frame's payload
+// that have no memory yet, once the peer has filled what the frame has:
+// with ReadMemoryGrow, for up to as many as the message holds, which
+// doubles it; otherwise for all of them.
+func (rs *readState) more(rest, limit int) {
+	if rs.policy == ReadMemoryGrow {
+		rest = min(rest, max(growFirst, len(rs.msg)))
+	}
+	rs.grow(rest, limit)
 }
 
 // grow extends the message by n bytes within limit. The buffer of a
