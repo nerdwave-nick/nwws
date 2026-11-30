@@ -91,6 +91,12 @@ What the table shows:
     about twice as fast. On this runner nwws's runs are bimodal: 3 of 10
     took 213–300 µs, the other 7 took 370–425 µs, where the others took
     350–416 µs.
+    - **Cause of the spread:** page faults, not the read path. Each
+      message is a fresh 1 MiB allocation with little else live, and Go
+      returns freed memory to the kernel in the background, so later
+      messages fault their pages in again. The first runs in a process are
+      fast; later ones fault more. See
+      [Measurements](#measurements) under reused buffers.
   - **Reads into a reused buffer:** nwws is level with coder, and 6–8 %
     behind gobwas and gorilla. In the v0.2.0 run it was 5–15 % behind all
     three.
@@ -445,6 +451,19 @@ linux/amd64, loopback TCP, binary messages):
 - Compressed messages are text, compressed at level 1 without context
   takeover. What remains is allocated inside `compress/flate`, mostly
   Huffman tables for each block.
+- **Page faults.** A loop of `Read`s of large messages, with little else
+  live on the heap, can spend much of its time in page faults. Go returns
+  freed memory to the kernel in the background, and the next messages
+  fault it back in, page by page once the kernel's transparent huge pages
+  are split. With 1 MiB messages on an Intel laptop (Go 1.27.4, Linux
+  7.3, transparent huge pages always on), rounds of 400 `Read`s took
+  4–10 faults and about 150–180 µs per message while the memory was
+  fresh, and 50–155 faults and 210–350 µs once it was not. `ReadInto`
+  took under 0.5 faults and 100–110 µs per message. `Read` with
+  `GOGC=400` or `GODEBUG=madvdontneed=0`, which keep the freed memory,
+  took no faults, at the speed of the fresh rounds. In the comparison
+  harness, coder and gobwas, which allocate per message too, took 91 and
+  42 faults per whole 1 MiB message, and nwws 16.
 - `BenchmarkLargeReadInto` compares with `BenchmarkLargeRead` on 1 MiB
   messages. Among runs at a matching speed index (see that benchmark),
   `ReadInto` read 2.9–3.3 GB/s against 2.5–2.7 GB/s for `Read`
