@@ -65,6 +65,9 @@ func protocolErrorf(code StatusCode, format string, args ...any) *protocolError 
 // peer's close code and reason, a *CloseError with StatusAbnormalClosure
 // when the connection was lost without a close frame, ErrClosed after
 // [Conn.CloseNow], or another error when this side failed the connection.
+// When a write fails because the connection is lost, Read still returns
+// what the peer sent before, and then why the connection ended, which the
+// peer's close frame says if it sent one.
 //
 // A protocol violation by the peer is reported with an error that names
 // it; it matches ErrMessageTooBig for a message beyond the read limit and
@@ -262,6 +265,7 @@ func (c *Conn) awaitCloseSent() bool {
 	case <-c.closeSent:
 		return true
 	case <-c.closed:
+	case <-c.wfailed: // our close frame will not be written
 	case <-t.C:
 	}
 	return false

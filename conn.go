@@ -82,6 +82,8 @@ type Conn struct {
 	bw        *bufio.Writer
 	wake      chan struct{} // wakes writeLoop for queued frames; buffered
 	closeSent chan struct{} // closed once a close frame is on the wire
+	wfailed   chan struct{} // closed once a network write failed; see failWrite
+	wfailOnce sync.Once
 	writeDone chan struct{} // closed once the write side and liveness are finished; see finishWriter
 
 	wmu     sync.Mutex
@@ -158,6 +160,7 @@ func newConn(nc net.Conn, server bool, subprotocol string, cfg connConfig) *Conn
 		readDone:    make(chan struct{}),
 		wake:        make(chan struct{}, 1),
 		closeSent:   make(chan struct{}),
+		wfailed:     make(chan struct{}),
 		writeDone:   make(chan struct{}),
 		avail:       make(chan struct{}, 1),
 		room:        make(chan struct{}, 1),

@@ -310,10 +310,14 @@ type brokenConn struct{ net.Conn }
 
 func (brokenConn) Write([]byte) (int, error) { return 0, syscall.EPIPE }
 
-// A write that fails because the connection is lost reports 1006.
+// A write that fails because the connection is lost reports 1006. Read
+// reports it too once the peer has nothing more to deliver, here, with a
+// peer that neither sends nor closes, after the close timeout.
 func TestWriteUnexpectedLoss(t *testing.T) {
 	s, _ := tcpPair(t)
-	c := newConn(brokenConn{s}, true, "", testConfig())
+	cfg := testConfig()
+	cfg.closeTimeout = 200 * time.Millisecond
+	c := newConn(brokenConn{s}, true, "", cfg)
 	t.Cleanup(func() {
 		c.closeNow(ErrClosed)
 		c.wait()
@@ -324,7 +328,7 @@ func TestWriteUnexpectedLoss(t *testing.T) {
 		t.Fatalf("Write = %v, want CloseError 1006 wrapping EPIPE", err)
 	}
 	_, _, err = readMsg(t, c)
-	if !errors.As(err, &ce) || ce.Code != StatusAbnormalClosure {
-		t.Fatalf("Read = %v, want CloseError 1006", err)
+	if !errors.As(err, &ce) || ce.Code != StatusAbnormalClosure || !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("Read = %v, want CloseError 1006 wrapping EPIPE", err)
 	}
 }

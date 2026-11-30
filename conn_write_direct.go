@@ -77,7 +77,7 @@ func (c *Conn) writeDirect(ctx context.Context, op opcode, p []byte) error {
 	}
 	if err != nil {
 		err = c.writeErr(err) // ErrClosed if this side closed the connection
-		c.closeNow(err)
+		c.failWrite(err)
 		c.endWriter()
 		return err
 	}

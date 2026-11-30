@@ -63,7 +63,8 @@ type ConnOptions struct {
 	// sides: in Close, for our close frame to be written, for the peer's
 	// close frame, and on the client for the server to close TCP; and in
 	// the handshake the read side completes when the peer closes or
-	// violates the protocol. Zero or less means DefaultCloseTimeout.
+	// violates the protocol. It also bounds how long the connection reads
+	// on after a write failed, for what the peer sent before. Zero or less means DefaultCloseTimeout.
 	CloseTimeout time.Duration
 
 	// DisableLiveness turns pings and the pong timeout off. Pings from the
