@@ -16,6 +16,13 @@ const maxWindowBits = 15
 // It is negotiated only when both sides enable it; otherwise the connection
 // is uncompressed. The zero value enables compression with context takeover
 // in both directions, the default threshold and level flate.BestSpeed.
+//
+// Compression can reveal information through output lengths when an attacker
+// can influence plaintext and observe lengths on a stream that also carries
+// secrets. Context takeover can carry that information across messages.
+// Leave Compression unset on connections where this matters. Disabling
+// context takeover limits sharing between messages but does not prevent
+// length leaks within one message; see RFC 7692 section 8.
 type CompressionOptions struct {
 	// Threshold is the size, in bytes, from which a message is sent
 	// compressed. Shorter messages are sent as they are. Zero or less means

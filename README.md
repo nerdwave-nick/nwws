@@ -559,6 +559,15 @@ opts := &nwws.AcceptOptions{
 }
 ```
 
+**Security:** Compression can expose information through message lengths if
+an attacker can influence the plaintext and observe lengths on a stream that
+also carries secrets. With context takeover, compression history carries
+across messages. If a connection sends secrets alongside data an attacker can
+influence, leave compression off for that connection. Setting
+`ServerNoContextTakeover` or `ClientNoContextTakeover` limits history shared
+between messages in that direction, but does not remove length leakage within
+a single message. See [RFC 7692 §8](https://www.rfc-editor.org/rfc/rfc7692.html#section-8).
+
 | `CompressionOptions` field | Effect |
 | --- | --- |
 | `Threshold` | Messages shorter than this many bytes are sent uncompressed. The default is `DefaultCompressionThreshold` (128). |
