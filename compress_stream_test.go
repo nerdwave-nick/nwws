@@ -3,11 +3,13 @@ package nwws
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"crypto/rand"
 	"errors"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // flushed compresses msg on its own and keeps the sync flush tail, so the
@@ -248,6 +250,41 @@ func TestDeflateCorruptLaterFragment(t *testing.T) {
 			assertProtocolError(t, err, StatusInvalidFramePayloadData)
 			peer.expectFrame(opPong, nil)
 			peer.expectClose(StatusInvalidFramePayloadData)
+		})
+	}
+}
+
+// A compressed message whose DEFLATE stream ends before its frame does,
+// with the connection lost before the frame's last bytes, ends the read
+// side: discarding the rest of the frame stops at the read error instead
+// of retrying it forever.
+func TestDeflateTruncatedAfterFinalBlock(t *testing.T) {
+	for _, server := range []bool{true, false} {
+		t.Run(map[bool]string{true: "server", false: "client"}[server], func(t *testing.T) {
+			c, peer := startDeflateConn(t, server, deflateOn())
+			// A frame announcing 5 bytes that carries an empty final
+			// block (03 00) and nothing more before the peer leaves.
+			var hdr bytes.Buffer
+			fw := frameWriter{w: &hdr, server: !server, rsv: rsv1Bit}
+			if err := fw.writeFrame(true, rsv1Bit, opBinary, []byte{0x03, 0x00, 0, 0, 0}); err != nil {
+				t.Fatal(err)
+			}
+			wire := hdr.Bytes()
+			peer.sendRaw(wire[:len(wire)-3])
+			_ = peer.nc.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+			if _, _, err := c.Read(ctx); err == nil || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Read = %v, want the connection's end", err)
+			}
+			closed := make(chan struct{})
+			go func() { c.CloseNow(); close(closed) }()
+			select {
+			case <-closed:
+			case <-time.After(testTimeout):
+				t.Fatal("CloseNow did not return")
+			}
 		})
 	}
 }
