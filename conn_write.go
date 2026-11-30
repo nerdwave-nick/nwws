@@ -131,8 +131,10 @@ func (c *Conn) queuePong(payload []byte) {
 	c.signal()
 }
 
-// withdraw removes req from the queue unless the write goroutine has taken
-// it, and reports whether it did.
+// withdraw removes req from the queue, and reports whether it did. A
+// request no longer queued has been taken by the write goroutine, or
+// answered when the write side finished; its result is then in req.done,
+// or will be, and must be received before req goes back to the pool.
 func (c *Conn) withdraw(req *writeReq) bool {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -142,8 +144,8 @@ func (c *Conn) withdraw(req *writeReq) bool {
 	for i, r := range c.queue {
 		if r == req {
 			c.queue = append(c.queue[:i], c.queue[i+1:]...)
-			break
+			return true
 		}
 	}
-	return true
+	return false
 }
