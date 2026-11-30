@@ -262,8 +262,13 @@ func main() {
   the request's `Host` (403). Hosts compare case-insensitively, and a
   missing port is the default port of the origin's scheme: 80 for
   `http`/`ws`, 443 for `https`/`wss`. So `https://a` matches `Host: a:443`,
-  but `https://a:8443` does not match `Host: a`. Set
-  `AcceptOptions.CheckOrigin` to decide yourself.
+  but `https://a:8443` does not match `Host: a`. An `http` origin is
+  rejected for a request that arrived over TLS, or that a TLS-terminating
+  proxy marks with `X-Forwarded-Proto: https` or `Forwarded: proto=https`:
+  a page served without TLS is another origin, which anyone on the path
+  can change. Behind a proxy that sets neither header, `https` and `http`
+  origins on the same host both pass. Set `AcceptOptions.CheckOrigin` to
+  decide yourself.
 
 ```go
 c, _, err := nwws.Dial(ctx, "ws://vox-caster/feed", &nwws.DialOptions{

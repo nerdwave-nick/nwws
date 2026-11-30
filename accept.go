@@ -28,7 +28,11 @@ type AcceptOptions struct {
 	// rejected. Hosts are compared case-insensitively. A missing port is
 	// the default port of the Origin's scheme, 80 for http and ws and 443
 	// for https and wss, so https://a matches Host a:443 and http://a:80
-	// matches Host a. Browsers always send Origin, so the default blocks
+	// matches Host a. An http Origin is rejected for a request that
+	// arrived over TLS, or that a proxy terminating TLS marks with
+	// X-Forwarded-Proto: https or Forwarded: proto=https, as a page served
+	// without TLS is a different origin that anyone on the path can
+	// change. Browsers always send Origin, so the default blocks
 	// cross-site WebSocket hijacking.
 	CheckOrigin func(r *http.Request) bool
 
@@ -106,10 +110,37 @@ func sameOrigin(r *http.Request) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
+	if (u.Scheme == "http" || u.Scheme == "ws") && secureRequest(r) {
+		return false // a page anyone on the path can change
+	}
 	host := &url.URL{Host: r.Host} // splits host and port like an Origin
 	def := defaultPorts[u.Scheme]  // url.Parse lowercases the scheme
 	return strings.EqualFold(u.Hostname(), host.Hostname()) &&
 		cmp.Or(u.Port(), def) == cmp.Or(host.Port(), def)
+}
+
+// secureRequest reports whether the client sent r over TLS: r arrived
+// over TLS, or a proxy that terminated TLS says so in the first entry of
+// X-Forwarded-Proto or Forwarded (RFC 7239). A browser's script
+// cannot set either header on a WebSocket handshake.
+func secureRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
+		first, _, _ := strings.Cut(v, ",")
+		return strings.EqualFold(strings.TrimSpace(first), "https")
+	}
+	if v := r.Header.Get("Forwarded"); v != "" {
+		first, _, _ := strings.Cut(v, ",")
+		for pair := range strings.SplitSeq(first, ";") {
+			k, val, _ := strings.Cut(strings.TrimSpace(pair), "=")
+			if strings.EqualFold(k, "proto") {
+				return strings.EqualFold(strings.Trim(val, `"`), "https")
+			}
+		}
+	}
+	return false
 }
 
 // defaultPorts maps the schemes of an Origin to their default port.

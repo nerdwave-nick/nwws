@@ -1,6 +1,9 @@
 package nwws
 
-import "testing"
+import (
+	"crypto/tls"
+	"testing"
+)
 
 func TestDefaultOriginCheckPorts(t *testing.T) {
 	tests := []struct {
@@ -43,6 +46,51 @@ func TestDefaultOriginCheckPorts(t *testing.T) {
 			_, rej := checkRequest(r, nil)
 			if (rej == nil) != tt.want {
 				t.Errorf("checkRequest rejection %v, want accepted %v", rej, tt.want)
+			}
+		})
+	}
+}
+
+// An Origin served over plain HTTP is a different origin from a page
+// served over TLS on the same host, and may be an attacker's, as anyone
+// on the path can change it. The default check rejects it for a request
+// that arrived over TLS, directly or as a proxy that terminated TLS says.
+// Nothing else changes: an https Origin behind a proxy that does not say
+// so is still accepted, so a TLS-terminating proxy keeps working.
+func TestDefaultOriginCheckScheme(t *testing.T) {
+	tests := []struct {
+		name   string
+		origin string
+		tls    bool
+		header [2]string
+		want   bool
+	}{
+		{"http page, TLS request", "http://a", true, [2]string{}, false},
+		{"ws origin, TLS request", "ws://a", true, [2]string{}, false},
+		{"https page, TLS request", "https://a", true, [2]string{}, true},
+		{"http page, plain request", "http://a", false, [2]string{}, true},
+		{"https page, plain request", "https://a", false, [2]string{}, true},
+		{"http page, proxy says https", "http://a", false, [2]string{"X-Forwarded-Proto", "https"}, false},
+		{"http page, proxy chain says https first", "http://a", false, [2]string{"X-Forwarded-Proto", "HTTPS, http"}, false},
+		{"https page, proxy says https", "https://a", false, [2]string{"X-Forwarded-Proto", "https"}, true},
+		{"http page, proxy says http", "http://a", false, [2]string{"X-Forwarded-Proto", "http"}, true},
+		{"http page, Forwarded proto=https", "http://a", false, [2]string{"Forwarded", `for=192.0.2.1;proto=https;by="x"`}, false},
+		{"https page, Forwarded proto=https", "https://a", false, [2]string{"Forwarded", "proto=https"}, true},
+		{"http page, Forwarded proto=http", "http://a", false, [2]string{"Forwarded", "Proto=http"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newUpgradeRequest()
+			r.Host = "a"
+			r.Header.Set("Origin", tt.origin)
+			if tt.tls {
+				r.TLS = &tls.ConnectionState{}
+			}
+			if tt.header[0] != "" {
+				r.Header.Set(tt.header[0], tt.header[1])
+			}
+			if got := sameOrigin(r); got != tt.want {
+				t.Errorf("sameOrigin = %v, want %v", got, tt.want)
 			}
 		})
 	}
