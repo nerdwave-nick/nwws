@@ -12,7 +12,7 @@ go get github.com/nerdwave-nick/nwws
 
 ## Status and comparison
 
-nwws is young. It is at v0.2.2, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
+nwws is young. It is at v0.3.0, has one author and no production users yet, and its API may still change before v1. Treat it accordingly.
 
 So far it has been compared with [coder/websocket](https://github.com/coder/websocket) v1.8.15, [gorilla/websocket](https://github.com/gorilla/websocket) v1.5.3 and [gobwas/ws](https://github.com/gobwas/ws) v1.4.0, in October and November 2026. Other Go implementations have not been compared, including:
 - [gws](https://github.com/lxzan/gws);
@@ -25,7 +25,7 @@ Nothing here claims nwws is better than those.
 
 | Library | Plain, 301 cases per side | permessage-deflate, 216 cases per side |
 | --- | --- | --- |
-| nwws v0.2.2 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
+| nwws v0.3.0 | 298 OK, 3 INFORMATIONAL / the same | 216 OK / 216 OK |
 | coder/websocket v1.8.15 | 222 OK, 76 FAILED, 3 INFORMATIONAL / the same | 180 OK, 36 UNIMPLEMENTED / 144 OK, 72 UNIMPLEMENTED |
 | gorilla/websocket v1.5.3 | 223 OK, 75 FAILED, 3 INFORMATIONAL / the same | 216 OK / 36 OK, 108 FAILED, 72 UNIMPLEMENTED |
 | gobwas/ws v1.4.0 (wsutil helpers) | 298 OK, 3 INFORMATIONAL / the same | 144 OK, 72 UNIMPLEMENTED / the same |
